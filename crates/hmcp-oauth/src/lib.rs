@@ -313,8 +313,11 @@ fn refusal(status: u16, code: Option<&str>) -> String {
         }
         Some(c @ "interaction_required") => format!("the vendor requires a new sign-in ({c})"),
         Some(c @ "consent_required") => format!("the vendor needs consent again ({c})"),
-        Some(c @ ("invalid_client" | "unauthorized_client")) => {
+        Some(c @ "invalid_client") => {
             format!("the vendor rejected DTC's app registration ({c})")
+        }
+        Some(c @ "unauthorized_client") => {
+            format!("the vendor doesn't allow this application to use that grant ({c})")
         }
         Some(c) => format!("the vendor refused the request (HTTP {status}, {c})"),
         None => format!("the vendor refused the request (HTTP {status})"),

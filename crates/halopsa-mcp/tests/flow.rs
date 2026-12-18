@@ -641,6 +641,7 @@ async fn an_organization_whose_halo_grants_client_credentials_is_refused() {
         client_id: CLIENT_ID.into(),
         scope: halopsa_mcp::org::DEFAULT_SCOPE.into(),
         approve_on_premise: true,
+        approve_custom_domain: false,
     };
     let e = halopsa_mcp::org::add(&h.db.pool, &*h.app.p.keys, &h.app.p.http, &n, CLIENT_SECRET)
         .await
@@ -675,9 +676,87 @@ async fn an_on_premise_host_needs_the_operators_say_so() {
         client_id: "x".into(),
         scope: halopsa_mcp::org::DEFAULT_SCOPE.into(),
         approve_on_premise: false,
+        approve_custom_domain: false,
     };
     let e = halopsa_mcp::org::add(&h.db.pool, &*h.app.p.keys, &h.app.p.http, &n, "s")
         .await
         .unwrap_err();
     assert!(e.to_string().contains("on-premise"), "{e}");
+}
+
+#[tokio::test]
+async fn a_ticket_with_no_workflow_step_says_the_step_is_unknown() {
+    let h = harness().await;
+    let r = h.router();
+    let (access, _refresh, _c) = full_sign_in(&h, "alpha", 11).await;
+    h.a.with(|i| i.ticket_without_step = true);
+    let t =
+        tool_text(&call_tool(&r, "alpha", &access, "get_ticket", json!({"ticket_id": 1})).await);
+    assert!(
+        t.get("available_actions").is_none(),
+        "no list is guessed: {t}"
+    );
+    assert!(
+        t["available_actions_error"]
+            .as_str()
+            .unwrap()
+            .contains("unknown"),
+        "{t}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_client_secret_does_not_pass_the_client_credentials_probe() {
+    let h = harness().await;
+    let f = Fake::start("e").await;
+    f.with(|i| i.reject_client = true);
+    let n = halopsa_mcp::org::NewOrg {
+        slug: "echo".into(),
+        name: "E".into(),
+        base_url: f.base.clone(),
+        tenant: String::new(),
+        client_id: CLIENT_ID.into(),
+        scope: halopsa_mcp::org::DEFAULT_SCOPE.into(),
+        approve_on_premise: true,
+        approve_custom_domain: false,
+    };
+    let e = halopsa_mcp::org::add(&h.db.pool, &*h.app.p.keys, &h.app.p.http, &n, "wrong")
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("not because the grant is off"),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn adding_an_existing_slug_leaves_the_live_secret_alone() {
+    let h = harness().await;
+    let f = Fake::start("g").await;
+    let n = halopsa_mcp::org::NewOrg {
+        slug: "alpha".into(),
+        name: "Again".into(),
+        base_url: f.base.clone(),
+        tenant: String::new(),
+        client_id: CLIENT_ID.into(),
+        scope: halopsa_mcp::org::DEFAULT_SCOPE.into(),
+        approve_on_premise: true,
+        approve_custom_domain: false,
+    };
+    let before = h.app.p.keys.get_secret("halo-client-alpha").await.unwrap();
+    assert!(halopsa_mcp::org::add(
+        &h.db.pool,
+        &*h.app.p.keys,
+        &h.app.p.http,
+        &n,
+        "another-secret"
+    )
+    .await
+    .is_err());
+    assert!(before.is_some(), "the org really had a secret");
+    let after = h.app.p.keys.get_secret("halo-client-alpha").await.unwrap();
+    assert_eq!(
+        before, after,
+        "the live organization's secret was not replaced"
+    );
 }

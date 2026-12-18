@@ -34,6 +34,10 @@ pub struct Inner {
     pub disabled: HashSet<i64>,
     pub refuse_refresh: bool,
     pub grant_client_credentials: bool,
+    /// The token endpoint answers a client_credentials grant with invalid_client (a wrong secret), not unauthorized_client.
+    pub reject_client: bool,
+    /// Tickets come back with no workflow step.
+    pub ticket_without_step: bool,
     pub no_refresh_token: bool,
     /// (method path, bearer token) of every API call.
     pub seen: Vec<(String, String)>,
@@ -151,6 +155,8 @@ async fn token(
         "client_credentials" => {
             if g.grant_client_credentials {
                 Json(json!({"access_token": "app-token", "expires_in": 3600})).into_response()
+            } else if g.reject_client {
+                bad("invalid_client")
             } else {
                 bad("unauthorized_client")
             }
@@ -177,8 +183,16 @@ async fn me(State(s): State<Arc<Mutex<Inner>>>, h: HeaderMap) -> axum::response:
     }
 }
 
-async fn tickets(State(s): State<Arc<Mutex<Inner>>>, h: HeaderMap) -> axum::response::Response {
+async fn tickets(
+    State(s): State<Arc<Mutex<Inner>>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    h: HeaderMap,
+) -> axum::response::Response {
     let mut g = s.lock().unwrap();
+    // Like Halo: without pageinate=true there is no paging, and a broad search returns everything (here: too much).
+    if q.get("pageinate").map(String::as_str) != Some("true") {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "no paging asked for").into_response();
+    }
     match who(&mut g, "/api/Tickets", &h) {
         Ok(_) => Json(json!({"record_count": 1, "tickets": [{"id": 1, "summary": "Printer on fire", "status_name": "Open", "client_name": "Acme", "agent_name": "Ada", "tickettype_id": 7, "workflow_step": 2, "secret_custom_field": "never shown"}]})).into_response(),
         Err(r) => r,
@@ -192,7 +206,13 @@ async fn ticket(
 ) -> axum::response::Response {
     let mut g = s.lock().unwrap();
     match who(&mut g, &format!("/api/Tickets/{id}"), &h) {
-        Ok(_) => Json(json!({"id": id, "summary": "Printer on fire", "status_name": "Open", "tickettype_id": 7, "workflow_step": 2, "details": "ticket body text"})).into_response(),
+        Ok(_) => {
+            let mut t = json!({"id": id, "summary": "Printer on fire", "status_name": "Open", "tickettype_id": 7, "workflow_step": 2, "details": "ticket body text"});
+            if g.ticket_without_step {
+                t.as_object_mut().unwrap().remove("workflow_step");
+            }
+            Json(t).into_response()
+        }
         Err(r) => r,
     }
 }
@@ -276,6 +296,7 @@ pub async fn harness_with(opts: Options) -> Harness {
         client_id: CLIENT_ID.into(),
         scope: org::DEFAULT_SCOPE.into(),
         approve_on_premise: true,
+        approve_custom_domain: false,
     };
     let org_a = org::add(&db.pool, &*p.keys, &p.http, &mk("alpha", &a), CLIENT_SECRET)
         .await

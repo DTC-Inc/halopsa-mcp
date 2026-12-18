@@ -3,7 +3,8 @@
 //!
 //! An organization is accepted only when:
 //! - its URL is a plain `https://host[:port]` the egress guard allows (no path, user name, private or metadata address);
-//! - its host is hosted Halo (`*.halopsa.com`), or the operator named it as an on-premise host on purpose (`approve_on_premise`);
+//! - its host is hosted Halo (`*.halopsa.com`), or the operator named it on purpose: a custom domain of hosted Halo, which always
+//!   comes with its tenant (`approve_custom_domain`), or an on-premise host with no tenant (`approve_on_premise`);
 //! - its scope isn't `all` (the narrowest scope that works is asked for);
 //! - Halo REFUSES the `client_credentials` grant for its application: an application that can sign in as itself, with no person,
 //!   isn't the per-person sign-in this server is for, so the org is refused until that grant is switched off.
@@ -24,11 +25,57 @@ pub struct NewOrg {
     pub slug: String,
     pub name: String,
     pub base_url: String,
-    /// Hosted Halo only.
+    /// Hosted Halo only (including a custom domain of it).
     pub tenant: String,
     pub client_id: String,
     pub scope: String,
     pub approve_on_premise: bool,
+    /// The host is not `*.halopsa.com` but is a custom domain of hosted Halo (it needs the tenant).
+    pub approve_custom_domain: bool,
+}
+
+/// How an organization's Halo is hosted; recorded on its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hosting {
+    /// A name under halopsa.com.
+    Hosted,
+    /// Hosted Halo reached through the customer's own domain: the tenant says which instance.
+    CustomDomain,
+    /// Run by the customer, no tenant.
+    OnPremise,
+}
+
+impl Hosting {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hosting::Hosted => "hosted",
+            Hosting::CustomDomain => "custom_domain",
+            Hosting::OnPremise => "on_premise",
+        }
+    }
+}
+
+/// Decides how the host is hosted, or why the operator's flags don't allow it.
+pub fn classify_hosting(base: &str, o: &NewOrg) -> Result<Hosting> {
+    if is_hosted(base) {
+        if o.approve_custom_domain {
+            bail!("{base} is already hosted Halo (*.halopsa.com); --approve-custom-domain is for a custom domain");
+        }
+        return Ok(Hosting::Hosted);
+    }
+    if !o.tenant.is_empty() {
+        if !o.approve_custom_domain {
+            bail!("{base} isn't *.halopsa.com but the organization has a tenant; if it is a custom domain of hosted Halo, name it on purpose with --approve-custom-domain");
+        }
+        return Ok(Hosting::CustomDomain);
+    }
+    if o.approve_custom_domain {
+        bail!("a custom domain of hosted Halo needs its tenant (--tenant)");
+    }
+    if !o.approve_on_premise {
+        bail!("{base} isn't hosted Halo (*.halopsa.com); name it as an on-premise host on purpose with --approve-on-premise");
+    }
+    Ok(Hosting::OnPremise)
 }
 
 pub const DEFAULT_SCOPE: &str = "read:tickets read:agents offline_access";
@@ -96,12 +143,7 @@ pub async fn add(
         bail!("the scope `all` is refused: ask for the narrowest scopes that work");
     }
     let base = normalize_base_url(&o.base_url)?;
-    if !is_hosted(&base) && !o.approve_on_premise {
-        bail!("{base} isn't hosted Halo (*.halopsa.com); name it as an on-premise host on purpose with --approve-on-premise");
-    }
-    if !o.tenant.is_empty() && !is_hosted(&base) {
-        bail!("a tenant is for hosted Halo only");
-    }
+    let hosting = classify_hosting(&base, o)?;
 
     // The client-credentials probe: refuse the org when Halo would hand this application a token with no person behind it.
     let token_url = if o.tenant.is_empty() {
@@ -126,21 +168,31 @@ pub async fn add(
     };
     match hmcp_oauth::token_request(http, &probe, &[("grant_type", "client_credentials")]).await {
         Ok(_) => bail!("Halo grants client credentials to this application, which signs in as itself with no person behind it; switch that grant off in Halo (the application must be Authorisation Code only), then add the organization again"),
-        Err(RefreshError::Refused(_)) => {}
+        // Only "this grant isn't allowed for this application" proves the grant is off. A bad client id or secret is refused
+        // too, and says nothing about the grant, so it stops here: the secret has to be right for the probe to mean anything.
+        Err(RefreshError::Refused(m)) if grant_is_off(&m) => {}
+        Err(RefreshError::Refused(m)) => bail!("Halo refused the check for client credentials, but not because the grant is off ({m}); check the client id and secret, then add the organization again"),
         Err(RefreshError::Transient(m)) => bail!("Halo couldn't be asked whether the application grants client credentials ({m}); the organization is not added"),
     }
 
+    // The row first, so a slug that already exists fails here, before anything touches the key store: the secret's name comes
+    // from the slug, and writing it first would replace the live organization's secret.
     let name = secret_name(&o.slug);
+    let mut tx = scope::begin(db, Scope::System).await?;
+    let id: Uuid = sqlx::query_scalar("insert into hmcp.org (slug, name, halo_base_url, halo_tenant, halo_client_id, halo_secret_ref, halo_scope, hosting) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
+        .bind(&o.slug).bind(o.name.trim()).bind(&base).bind(&o.tenant).bind(o.client_id.trim()).bind(&name).bind(&o.scope).bind(hosting.as_str())
+        .fetch_one(&mut *tx).await.context("registering the organization (is the slug or the Halo address already registered?)")?;
+    audit::record_in(&mut tx, Event { org: Some(id), actor: "operator", actor_kind: ActorKind::System, action: "org.add", target: Some(&o.slug), detail: json!({"halo_host": Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_string)), "hosting": hosting.as_str()}), request_id: None }).await?;
     keys.set_secret(&name, secret)
         .await
         .context("storing the client secret in the key store")?;
-    let mut tx = scope::begin(db, Scope::System).await?;
-    let id: Uuid = sqlx::query_scalar("insert into hmcp.org (slug, name, halo_base_url, halo_tenant, halo_client_id, halo_secret_ref, halo_scope, on_premise_approved) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
-        .bind(&o.slug).bind(o.name.trim()).bind(&base).bind(&o.tenant).bind(o.client_id.trim()).bind(&name).bind(&o.scope).bind(!is_hosted(&base))
-        .fetch_one(&mut *tx).await.context("registering the organization (is the slug or the Halo address already registered?)")?;
-    audit::record_in(&mut tx, Event { org: Some(id), actor: "operator", actor_kind: ActorKind::System, action: "org.add", target: Some(&o.slug), detail: json!({"halo_host": Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_string)), "on_premise": !is_hosted(&base)}), request_id: None }).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// The token endpoint's refusal means "this application may not use this grant" (not "this client is wrong").
+fn grant_is_off(refusal: &str) -> bool {
+    refusal.contains("(unauthorized_client)") || refusal.contains("unsupported_grant_type")
 }
 
 pub async fn set_state(db: &PgPool, slug: &str, state: &str) -> Result<Uuid> {
@@ -218,6 +270,62 @@ mod tests {
         assert!(!is_hosted("https://halopsa.com.evil.example"));
         assert!(!is_hosted("https://evil-halopsa.com"));
         assert!(!is_hosted("https://halo.corp.example"));
+    }
+
+    #[test]
+    fn hosting_is_told_apart_and_needs_the_operators_flag() {
+        let org = |tenant: &str, custom: bool, onprem: bool| NewOrg {
+            slug: "x".into(),
+            name: "x".into(),
+            base_url: String::new(),
+            tenant: tenant.into(),
+            client_id: "c".into(),
+            scope: DEFAULT_SCOPE.into(),
+            approve_on_premise: onprem,
+            approve_custom_domain: custom,
+        };
+        let h = |base: &str, o: &NewOrg| classify_hosting(base, o).map(Hosting::as_str);
+        assert_eq!(
+            h("https://acme.halopsa.com", &org("acme", false, false)).unwrap(),
+            "hosted"
+        );
+        // A custom domain of hosted Halo: allowed only with its tenant and the flag; recorded as a custom domain.
+        assert_eq!(
+            h("https://psa.example.com", &org("tenant1", true, false)).unwrap(),
+            "custom_domain"
+        );
+        assert!(
+            h("https://psa.example.com", &org("tenant1", false, false)).is_err(),
+            "no flag"
+        );
+        assert!(
+            h("https://psa.example.com", &org("", true, false)).is_err(),
+            "a custom domain needs its tenant"
+        );
+        assert!(
+            h("https://acme.halopsa.com", &org("acme", true, false)).is_err(),
+            "already hosted"
+        );
+        // On-premise: no tenant, flagged.
+        assert_eq!(
+            h("https://halo.corp.example", &org("", false, true)).unwrap(),
+            "on_premise"
+        );
+        assert!(h("https://halo.corp.example", &org("", false, false)).is_err());
+    }
+
+    #[test]
+    fn only_a_refused_grant_counts_as_the_grant_being_off() {
+        assert!(grant_is_off(
+            "the vendor doesn't allow this application to use that grant (unauthorized_client)"
+        ));
+        assert!(grant_is_off(
+            "the vendor refused the request (HTTP 400, unsupported_grant_type)"
+        ));
+        assert!(!grant_is_off(
+            "the vendor rejected DTC's app registration (invalid_client)"
+        ));
+        assert!(!grant_is_off("the vendor refused the request (HTTP 401)"));
     }
 
     #[test]
