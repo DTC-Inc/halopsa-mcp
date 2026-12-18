@@ -760,3 +760,112 @@ async fn adding_an_existing_slug_leaves_the_live_secret_alone() {
         "the live organization's secret was not replaced"
     );
 }
+
+async fn stored_halo_tokens(h: &Harness) -> i64 {
+    let mut tx = hmcp_platform::scope::begin(&h.db.pool, hmcp_platform::scope::Scope::System)
+        .await
+        .unwrap();
+    let n: i64 = sqlx::query_scalar(
+        "select count(*) from hmcp.connection where state = 'connected' and token_ciphertext is not null",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+async fn consent_ticket_and_cookies(
+    h: &Harness,
+    agent: i64,
+) -> (axum::Router, String, Vec<String>, String) {
+    let r = h.router();
+    let c = register(&r, "alpha").await;
+    let s = authorize_and_callback(h, "alpha", &c, agent).await;
+    let ticket = s
+        .callback
+        .text()
+        .split("name=\"ticket\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let mut cookies = s.callback.cookies();
+    cookies.extend(s.flow_cookies.iter().cloned());
+    (r, ticket, cookies, c)
+}
+
+#[tokio::test]
+async fn a_no_at_the_consent_page_leaves_no_halo_sign_in_stored() {
+    let h = harness().await;
+    let (r, ticket, cookies, _c) = consent_ticket_and_cookies(&h, 5).await;
+    assert_eq!(stored_halo_tokens(&h).await, 1, "stored at the callback");
+    let no = send(
+        &r,
+        post_form(
+            "/o/alpha/oauth/authorize/consent",
+            &[("ticket", &ticket), ("decision", "deny")],
+            &cookies,
+        ),
+    )
+    .await;
+    assert_eq!(no.status, StatusCode::FOUND);
+    assert_eq!(stored_halo_tokens(&h).await, 0, "dropped on the no");
+}
+
+#[tokio::test]
+async fn an_unanswered_consent_page_leaves_no_halo_sign_in_after_it_expires() {
+    let h = harness().await;
+    let (_r, _ticket, _cookies, _c) = consent_ticket_and_cookies(&h, 5).await;
+    assert_eq!(stored_halo_tokens(&h).await, 1);
+    // The ticket is still waiting: nothing is dropped.
+    halopsa_mcp::purge_expired(&h.db.pool, 500).await.unwrap();
+    assert_eq!(stored_halo_tokens(&h).await, 1);
+    let mut tx = hmcp_platform::scope::begin(&h.db.pool, hmcp_platform::scope::Scope::System)
+        .await
+        .unwrap();
+    sqlx::query("update hmcp.mcp_consent set expires_at = now() - interval '1 minute'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    halopsa_mcp::purge_expired(&h.db.pool, 500).await.unwrap();
+    assert_eq!(stored_halo_tokens(&h).await, 0);
+}
+
+#[tokio::test]
+async fn a_no_does_not_drop_a_sign_in_the_person_has_said_yes_to() {
+    let h = harness().await;
+    let r = h.router();
+    let _ = full_sign_in(&h, "alpha", 5).await; // yes to client 1 (a standing grant and a live family)
+    let c2 = register(&r, "alpha").await;
+    let s = authorize_and_callback(&h, "alpha", &c2, 5).await;
+    let ticket = s
+        .callback
+        .text()
+        .split("name=\"ticket\" value=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let mut cookies = s.callback.cookies();
+    cookies.extend(s.flow_cookies.iter().cloned());
+    send(
+        &r,
+        post_form(
+            "/o/alpha/oauth/authorize/consent",
+            &[("ticket", &ticket), ("decision", "deny")],
+            &cookies,
+        ),
+    )
+    .await;
+    assert_eq!(
+        stored_halo_tokens(&h).await,
+        1,
+        "their other session keeps working"
+    );
+}

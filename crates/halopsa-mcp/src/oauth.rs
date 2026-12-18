@@ -1026,6 +1026,10 @@ pub async fn consent(
             json!({"decision": "deny"}),
         )
         .await;
+        // The Halo sign-in was stored at the callback, before this no; nothing is kept for someone who has said no.
+        if let Err(e) = crate::purge::drop_if_unconsented(&p.db, org.id, agent).await {
+            tracing::warn!(error = %e, "dropping the declined sign-in failed");
+        }
         return with_cookie(
             denied(
                 &redirect_uri,
