@@ -33,7 +33,7 @@ Each builds its context through `Ctx::new`, which writes a canary through the sa
 
 ## Unverified against real Halo
 - What techaction 2 and 4 mean in Halo's screen (the API doesn't enforce 2; 4 untested); whether `conditions[]` or field visibility conditions change a field's requirement.
-- Appointment-type names (no `/AppointmentType` read exists: the describer leaves them empty and `book_appointment` is refused until a source is found), and a deliberate `POST /Appointment` has not been run.
+- A deliberate `POST /Appointment` has not been run. Appointment types are read from `GET /Lookup?lookupid=63` (dtcdev: 0 Reminder, 1 Virtual Meeting, 3 Field Visit, 4 Vacation & Leave, 5 Schedule Hold, 6 Project; `lookupid=60` is a different list, call types). There is no `/AppointmentType` read (404). `book_appointment` refuses an org whose types were not described.
 - How a file lands on an action: JSON `POST /Attachment` gave 500; multipart not tried.
 - That `new_category*`, `assets`, `new_supplier_id` and the other core keys act on the ticket as their form fields do.
 - A caller's narrower Halo role seeing fewer workflows/fields in `describe`.

@@ -278,6 +278,13 @@ impl FakeHalo {
             },
             ("FieldInfo", None) => ok(Self::paged(Self::field_infos(), &r.query)),
             ("FieldInfo", Some(id)) => ok(Self::field_detail(id)),
+            ("Lookup", None) => ok(Self::paged(
+                vec![
+                    json!({"id": 0, "name": "Reminder", "lookupid": 63}),
+                    json!({"id": 3, "name": "Field Visit", "lookupid": 63}),
+                ],
+                &r.query,
+            )),
             ("Status", None) => ok(Self::paged(
                 (1..=self.status_count as i64)
                     .map(|i| json!({"id": i, "name": format!("Status {i}")}))

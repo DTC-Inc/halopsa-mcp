@@ -77,21 +77,22 @@ async fn get(
 }
 
 /// One list read, paged. Accepts a bare array or an object holding the array under its first array-valued key.
-async fn list(t: &dyn Transport, who: &Caller, path: &str) -> Result<Vec<Value>, DescribeError> {
+async fn list(
+    t: &dyn Transport,
+    who: &Caller,
+    path: &str,
+    extra: &[(&str, &str)],
+) -> Result<Vec<Value>, DescribeError> {
     let mut out = vec![];
     for page in 1..=MAX_PAGES {
         let (size, no) = (PAGE.to_string(), page.to_string());
-        let body = get(
-            t,
-            who,
-            path,
-            &[
-                ("pageinate", "true"),
-                ("page_size", &size),
-                ("page_no", &no),
-            ],
-        )
-        .await?;
+        let mut q: Vec<(&str, &str)> = vec![
+            ("pageinate", "true"),
+            ("page_size", &size),
+            ("page_no", &no),
+        ];
+        q.extend_from_slice(extra);
+        let body = get(t, who, path, &q).await?;
         let items: Vec<Value> = match body {
             Value::Array(a) => a,
             Value::Object(m) => m
@@ -186,7 +187,7 @@ fn kind_of(ty: i64) -> FieldKind {
 
 /// Reads the configuration the caller's token can see. Never stores anything.
 pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, DescribeError> {
-    let ticket_types_raw = list(t, who, "/TicketType").await?;
+    let ticket_types_raw = list(t, who, "/TicketType", &[]).await?;
     let mut ticket_types: Vec<TicketTypeDef> = ticket_types_raw
         .iter()
         .filter_map(|x| {
@@ -200,7 +201,7 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
     ticket_types.sort_by_key(|t| t.id);
 
     // Workflows: the list names them, one detailed read per workflow gives steps and the actions each step offers.
-    let wf_list = list(t, who, "/Workflow").await?;
+    let wf_list = list(t, who, "/Workflow", &[]).await?;
     let mut workflows = vec![];
     let mut outcome_ids: BTreeSet<i64> = BTreeSet::new();
     for w in wf_list
@@ -282,7 +283,7 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
     workflows.sort_by_key(|w| w.id);
 
     // Field metadata: one list read for labels and keys; a single read per pick-list field for its options.
-    let fi_list = list(t, who, "/FieldInfo").await?;
+    let fi_list = list(t, who, "/FieldInfo", &[]).await?;
     let field_info: BTreeMap<i64, &Value> = fi_list
         .iter()
         .filter_map(|f| Some((i(f, "id")?, f)))
@@ -381,10 +382,10 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
         });
     }
 
-    let statuses = named(&list(t, who, "/Status").await?);
-    let teams = named(&list(t, who, "/Team").await?);
-    let agents = named(&list(t, who, "/Agent").await?);
-    let mut budget_types: Vec<BudgetTypeDef> = list(t, who, "/BudgetType")
+    let statuses = named(&list(t, who, "/Status", &[]).await?);
+    let teams = named(&list(t, who, "/Team", &[]).await?);
+    let agents = named(&list(t, who, "/Agent", &[]).await?);
+    let mut budget_types: Vec<BudgetTypeDef> = list(t, who, "/BudgetType", &[])
         .await?
         .iter()
         .filter_map(|x| {
@@ -397,6 +398,9 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
         .collect();
     budget_types.sort_by_key(|x| x.id);
 
+    // Appointment types: Halo's lookup 63 ("Appointment Type"), found on dtcdev 2026-12-18 (there is no /AppointmentType read).
+    let appointment_types = named(&list(t, who, "/Lookup", &[("lookupid", "63")]).await?);
+
     Ok(OrgSchema {
         format: SCHEMA_FORMAT,
         ticket_types,
@@ -406,7 +410,7 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
         teams,
         agents,
         budget_types,
-        appointment_types: vec![],
+        appointment_types,
     })
 }
 

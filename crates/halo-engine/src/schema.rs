@@ -154,7 +154,7 @@ pub struct OrgSchema {
     pub teams: Vec<Named>,
     pub agents: Vec<Named>,
     pub budget_types: Vec<BudgetTypeDef>,
-    /// Appointment types by id and name. Halo has no `/AppointmentType` read (404 on dtcdev); empty until a source is found.
+    /// Appointment types by id and name, from Halo's lookup 63 (`/Lookup?lookupid=63`; there is no `/AppointmentType` read).
     pub appointment_types: Vec<Named>,
 }
 

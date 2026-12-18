@@ -5,7 +5,6 @@ use common::*;
 use halo_engine::broker::*;
 use halo_engine::interface::*;
 use halo_engine::policy::*;
-use halo_engine::schema::Named;
 use serde_json::json;
 
 fn refused(e: BrokerError) -> Refusal {
@@ -89,15 +88,22 @@ fn appt(ctx: &Ctx, kind: &str) -> AppointmentRequest {
 #[tokio::test]
 async fn an_appointment_is_one_checked_write_with_an_intent_row() {
     let mut ctx = Ctx::new(Policy::safe_default()).await;
-    // Halo has no appointment-type read we can use yet, so the describer leaves the list empty and booking is refused until it is filled
+    // the describer reads the types from Halo's lookup 63
+    assert_eq!(
+        ctx.schema
+            .appointment_types
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Reminder", "Field Visit"]
+    );
+    // an org whose types weren't described can't book
+    let described = std::mem::take(&mut ctx.schema.appointment_types);
     assert!(
-        matches!(refused(ctx.broker.book_appointment(&caller(), &ctx.schema, &ctx.policy, &ctx.run, appt(&ctx, "Site Visit")).await.unwrap_err()), Refusal::Invalid(m) if m.contains("not described"))
+        matches!(refused(ctx.broker.book_appointment(&caller(), &ctx.schema, &ctx.policy, &ctx.run, appt(&ctx, "Field Visit")).await.unwrap_err()), Refusal::Invalid(m) if m.contains("not described"))
     );
     assert!(ctx.fake.posts().is_empty());
-    ctx.schema.appointment_types = vec![Named {
-        id: 3,
-        name: "Site Visit".into(),
-    }];
+    ctx.schema.appointment_types = described;
     let r = ctx
         .broker
         .book_appointment(
@@ -105,7 +111,7 @@ async fn an_appointment_is_one_checked_write_with_an_intent_row() {
             &ctx.schema,
             &ctx.policy,
             &ctx.run,
-            appt(&ctx, "site visit"),
+            appt(&ctx, "field visit"),
         )
         .await
         .unwrap();
@@ -131,19 +137,19 @@ async fn an_appointment_is_one_checked_write_with_an_intent_row() {
         },
         AppointmentRequest {
             end: noon() - Duration::hours(1),
-            ..appt(&ctx, "Site Visit")
+            ..appt(&ctx, "Field Visit")
         },
         AppointmentRequest {
             end: noon() + Duration::hours(30),
-            ..appt(&ctx, "Site Visit")
+            ..appt(&ctx, "Field Visit")
         },
         AppointmentRequest {
             agent: Some(4242),
-            ..appt(&ctx, "Site Visit")
+            ..appt(&ctx, "Field Visit")
         },
         AppointmentRequest {
             schema_hash: "0".repeat(64),
-            ..appt(&ctx, "Site Visit")
+            ..appt(&ctx, "Field Visit")
         },
     ] {
         assert!(ctx
