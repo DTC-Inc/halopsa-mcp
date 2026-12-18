@@ -4,4 +4,9 @@ ignore = [
   # libsqlite3-sys: a Cargo.lock entry for sqlx's optional sqlite driver. Nothing in the workspace enables it, so
   # it is never compiled (cargo tree finds no path to it). Ends when sqlx's lockfile stops listing it.
   "RUSTSEC-2026-0459",
+  # rsa (Marvin attack, timing on private-key operations): a Cargo.lock entry for sqlx's optional mysql driver. Nothing in the
+  # workspace enables it, so it is never compiled (`cargo tree --workspace -e all -i rsa` finds no path to it), and nothing here
+  # holds or uses an RSA private key: the wrapping key lives in Key Vault and never leaves it. No patched version exists.
+  # Ends when sqlx's lockfile stops listing it.
+  "RUSTSEC-2023-0071",
 ]
