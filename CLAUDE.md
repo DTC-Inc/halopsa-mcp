@@ -2,7 +2,7 @@
 
 The Halo engine of DTC, shipped first as a standalone MCP server. A person adds the server in an MCP client, signs in with their own HaloPSA account, and calls go to Halo with their identity. dtc-mcp later depends on this repo, never the reverse. Halo enhancement 1213783.
 
-**Status (branch `feature/1213783-halo-harness`):** the layout, the per-organization schema and the engine seam are in. Halo sign-in, the MCP endpoint and the tools are being added on the same branch. Until a restricted agent's token is shown restricted on the dev instance, nothing here claims that calls "run with their Halo permissions".
+**Status (branch `feature/1213783-halo-harness`):** the layout, the per-organization schema and the engine seam are in. Halo sign-in, the MCP endpoint and the read-only tools (`whoami`, `search_tickets`, `get_ticket`) are in too; the code-mode engine (describer, broker) is built on `feature/1213783-engine`. Until a restricted agent's token is shown restricted on the dev instance, nothing here claims that calls "run with their Halo permissions".
 
 ## Architecture
 

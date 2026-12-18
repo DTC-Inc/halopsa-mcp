@@ -181,8 +181,20 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == name)
+        .filter(|(k, _)| *k == name)
         .map(|(_, v)| v.to_string())
+        // Two cookies of the same name (one planted from a sibling name, say) are no cookie: nothing is guessed about which is ours.
+        .try_fold(
+            None,
+            |seen: Option<String>, v| {
+                if seen.is_some() {
+                    Err(())
+                } else {
+                    Ok(Some(v))
+                }
+            },
+        )
+        .unwrap_or(None)
 }
 fn cookie_matches(stored: &[u8], presented: Option<&str>) -> bool {
     presented.is_some_and(|v| !v.is_empty() && token::sha256(v.as_bytes()) == stored)
@@ -869,7 +881,11 @@ pub async fn halo_callback(
     let page = with_cookie(page, &clear);
     with_cookie(
         page,
-        &cookie_set(&cookie_name("hmcp_consent", "t", secure), &nonce, secure),
+        &cookie_set(
+            &cookie_name("hmcp_consent", &tag(&ticket), secure),
+            &nonce,
+            secure,
+        ),
     )
 }
 
@@ -976,7 +992,7 @@ pub async fn consent(
     let (Some(ticket), Some(decision)) = (f.get("ticket"), f.get("decision")) else {
         return page_error(StatusCode::BAD_REQUEST, "ticket and decision are required");
     };
-    let cname = cookie_name("hmcp_consent", "t", secure);
+    let cname = cookie_name("hmcp_consent", &tag(ticket), secure);
     // One statement spends the ticket, under this organization's scope.
     let row: Result<Option<ConsentRow>, sqlx::Error> = async {
         let mut tx = scope::begin(&p.db, Scope::Org(org.id)).await?;
@@ -1396,5 +1412,29 @@ mod tests {
             !pkce_ok("short", &B64.encode(Sha256::digest(b"short"))),
             "a verifier under 43 characters is refused"
         );
+    }
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    fn headers(c: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.append(COOKIE, HeaderValue::from_str(c).unwrap());
+        h
+    }
+
+    #[test]
+    fn one_cookie_is_read_and_two_of_the_same_name_are_none() {
+        assert_eq!(
+            cookie_value(&headers("a=1; b=2"), "b").as_deref(),
+            Some("2")
+        );
+        assert_eq!(cookie_value(&headers("a=1"), "b"), None);
+        assert_eq!(cookie_value(&headers("b=1; b=2"), "b"), None, "duplicates");
+        let mut h = headers("b=1");
+        h.append(COOKIE, HeaderValue::from_static("b=2"));
+        assert_eq!(cookie_value(&h, "b"), None, "duplicates across headers");
     }
 }

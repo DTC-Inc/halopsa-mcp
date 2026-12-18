@@ -54,12 +54,6 @@ lto = true
 strip = true
 opt-level = "z"
 
-# RSA key generation in the tests is slow unoptimised.
-[profile.dev.package.num-bigint-dig]
-opt-level = 3
-[profile.dev.package.rsa]
-opt-level = 3
-
 # QuickJS recursion depth in unoptimized builds: about 50 calls at the default stack without this, about 500 with it.
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
