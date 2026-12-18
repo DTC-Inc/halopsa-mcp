@@ -161,6 +161,8 @@ async fn search_tickets(ctx: &Ctx<'_>, args: &Value) -> Result<Value, Fail> {
     let t = token_for(ctx).await?;
     let q = [
         ("search", q.to_string()),
+        // page_no and page_size apply only when pageinate is true; without it Halo returns every match.
+        ("pageinate", "true".into()),
         ("page_no", "1".into()),
         ("page_size", size.to_string()),
         ("open_only", open.to_string()),
@@ -230,7 +232,10 @@ async fn available_actions(ctx: &Ctx<'_>, token: &str, ticket: &Value) -> Result
         .get("tickettype_id")
         .and_then(Value::as_i64)
         .ok_or("the ticket has no type")?;
-    let step = ticket.get("workflow_step").and_then(Value::as_i64);
+    let step = ticket
+        .get("workflow_step")
+        .and_then(Value::as_i64)
+        .ok_or("the ticket has no workflow step, so which actions apply to it is unknown")?;
     let tt = ctx
         .app
         .halo
@@ -252,6 +257,7 @@ async fn available_actions(ctx: &Ctx<'_>, token: &str, ticket: &Value) -> Result
         .await
         .map_err(|_| "the workflow couldn't be read".to_string())?;
     let mut out = Vec::new();
+    let mut unplaced = 0;
     for s in w
         .get("steps")
         .and_then(Value::as_array)
@@ -270,14 +276,21 @@ async fn available_actions(ctx: &Ctx<'_>, token: &str, ticket: &Value) -> Result
             {
                 continue;
             }
-            let start = a.get("start_step").and_then(Value::as_i64);
-            if let (Some(cs), Some(st)) = (step, start) {
-                if cs != st {
-                    continue;
-                }
+            // An action that doesn't say which step it starts at is not listed: saying it applies would be a guess.
+            let Some(start) = a.get("start_step").and_then(Value::as_i64) else {
+                unplaced += 1;
+                continue;
+            };
+            if start != step {
+                continue;
             }
             out.push(json!({"id": a.get("id"), "name": a.get("action_name"), "outcome": a.get("action_outcome"), "next_step": a.get("end_step")}));
         }
+    }
+    if unplaced > 0 {
+        return Ok(
+            json!({"actions": out, "not_listed": format!("{unplaced} action(s) don't say which step they start at, so they aren't listed")}),
+        );
     }
     Ok(json!(out))
 }
