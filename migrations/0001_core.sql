@@ -18,8 +18,9 @@ create table hmcp.org (
   id                uuid primary key default gen_random_uuid(),
   slug              text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'),
   name              text not null,
-  -- https://host[:port], lower case, no path: what hmcp_platform::egress approved when the operator registered it.
-  halo_base_url     text not null check (halo_base_url ~ '^https://[^/?#@]+$'),
+  -- https://host[:port], lower case, no path: what hmcp_platform::egress approved when the operator registered it. (http is
+  -- allowed by the check only so a test can point an org at a fake Halo on loopback; the egress guard refuses it in every real build.)
+  halo_base_url     text not null check (halo_base_url ~ '^https?://[^/?#@]+$'),
   -- Hosted Halo only: the `tenant` parameter of the authorize and token requests. Empty on-premise.
   halo_tenant       text not null default '',
   halo_client_id    text not null check (halo_client_id <> ''),

@@ -47,6 +47,14 @@ impl Egress {
     #[cfg(feature = "relaxed-egress")]
     pub const fn loopback_for_tests() -> Self { Egress { allow_loopback: true, timeout: Duration::from_secs(30) } }
 
+    /// The policy of this build: strict, except in a test build that enabled `relaxed-egress` (loopback http for a fake vendor).
+    pub const fn for_build() -> Self {
+        #[cfg(feature = "relaxed-egress")]
+        { Egress::loopback_for_tests() }
+        #[cfg(not(feature = "relaxed-egress"))]
+        { Egress::strict() }
+    }
+
     pub const fn with_timeout(mut self, timeout: Duration) -> Self { self.timeout = timeout; self }
 
     fn ip_ok(&self, ip: IpAddr) -> bool { !ip_blocked(ip) || (self.allow_loopback && is_loopback(ip)) }
@@ -98,7 +106,7 @@ impl Egress {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .https_only(!self.allow_loopback)
-            .user_agent("dtc-mcp")
+            .user_agent("halopsa-mcp")
             .connect_timeout(self.timeout)
             .timeout(self.timeout);
         if let Host::Domain(d) = u.host().ok_or(NO_HOST)? { b = b.resolve(d, addr); }

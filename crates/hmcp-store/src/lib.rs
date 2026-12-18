@@ -138,12 +138,10 @@ impl Store {
     // ---- The organization's Halo, as an OAuth provider ------------------------------------------------------------------
 
     /// The organization's row, by id.
-    pub async fn org(&self, id: Uuid) -> anyhow::Result<Option<OrgRow>> {
-        let mut tx = self.tx(id).await?;
-        let r = sqlx::query("select id, slug, name, halo_base_url, halo_tenant, halo_client_id, halo_secret_ref, halo_scope, state from hmcp.org where id = $1").bind(id).fetch_optional(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(r.map(|r| org_row(&r)))
-    }
+    pub async fn org(&self, id: Uuid) -> anyhow::Result<Option<OrgRow>> { load_org(&self.db, id).await }
+
+    /// Remembers the Halo access token the sign-in just got, so the first call doesn't refresh. Held at most `MAX_ACCESS_LEASE`.
+    pub fn cache_access(&self, s: &Subject, vendor: &str, token: Zeroizing<String>, expires_at: DateTime<Utc>) { self.cache_put(s, vendor, KIND_ACCESS, token, expires_at); }
 
     /// What a route may know of an organization before it is scoped to it, from the slug in the URL a person added: `None` for a slug
     /// nobody registered. One exact-match function (`hmcp.org_resolve`); it can't list organizations and returns no secret's name.
@@ -310,6 +308,14 @@ fn org_row(r: &sqlx::postgres::PgRow) -> OrgRow {
 }
 
 /// The OAuth provider for one organization's Halo, from its row and the client secret the key provider holds under the row's name.
+/// An organization's full row, read under that organization's own scope.
+pub async fn load_org(db: &PgPool, id: Uuid) -> anyhow::Result<Option<OrgRow>> {
+    let mut tx = scope::begin(db, Scope::Org(id)).await?;
+    let r = sqlx::query("select id, slug, name, halo_base_url, halo_tenant, halo_client_id, halo_secret_ref, halo_scope, state from hmcp.org where id = $1").bind(id).fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(r.map(|r| org_row(&r)))
+}
+
 pub async fn provider_for(o: &OrgRow, keys: &dyn Keys) -> anyhow::Result<Provider> {
     let secret = keys.get_secret(&o.halo_secret_ref).await?.ok_or_else(|| anyhow::anyhow!("the organization's Halo client secret isn't in the key store"))?;
     // Hosted Halo wants `tenant` on the authorize URL and as a query parameter on the token URL (the client portal does the same).
