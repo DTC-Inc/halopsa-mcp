@@ -38,6 +38,10 @@ pub struct Policy {
     pub billing_fields_allowed: Vec<i64>,
     /// An action Halo puts a condition on (`conditions[]`) is one the engine can't evaluate. Default off: refused, not guessed.
     pub allow_conditional_actions: bool,
+    /// An action with a default appointment type books a calendar entry on the ticket's agent as a side effect (seen on dtcdev,
+    /// 2026-12-18: "Schedule Field Visit" made appointment 7 for the agent the ticket was assigned to, with nobody asked). Default off:
+    /// such an action is refused, and `book_appointment` is how a caller books one on purpose.
+    pub allow_appointment_actions: bool,
     pub time: TimeRule,
     /// A signature line appended to the note, `{seat}` replaced by the caller's seat. None for a new org.
     pub signature: Option<String>,
@@ -55,6 +59,7 @@ impl Policy {
             refuse_billing: true,
             billing_fields_allowed: vec![],
             allow_conditional_actions: false,
+            allow_appointment_actions: false,
             time: TimeRule::CallerSupplies,
             signature: None,
             scope: Scope::default(),

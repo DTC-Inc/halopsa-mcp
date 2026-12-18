@@ -707,3 +707,30 @@ fn every_named_bypass_flag_is_refused_on_every_write_path_for_every_org() {
         "off is what the broker itself sends"
     );
 }
+
+#[tokio::test]
+async fn an_action_that_books_a_calendar_entry_as_a_side_effect_is_refused_unless_the_org_allows_it(
+) {
+    // seen on dtcdev: "Schedule Field Visit" created an appointment on the ticket's agent with no appointment asked for
+    let ctx = Ctx::new(open_billing()).await;
+    assert!(matches!(
+        refusal(
+            ctx.advance(ctx.req(5002, "Schedule Visit"))
+                .await
+                .unwrap_err()
+        ),
+        Refusal::SchedulesAPerson { .. }
+    ));
+    assert!(ctx.fake.posts().is_empty());
+    let on = Ctx::new(Policy {
+        allow_appointment_actions: true,
+        ..open_billing()
+    })
+    .await;
+    let res = on.advance(on.req(5002, "Schedule Visit")).await.unwrap();
+    assert_eq!(
+        res.appointment_id,
+        Some(7),
+        "the appointment Halo made is returned, not hidden"
+    );
+}

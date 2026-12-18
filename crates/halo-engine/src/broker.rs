@@ -87,6 +87,8 @@ pub enum Refusal {
     ClientVisibleOff,
     #[error("this org signs every note with a seat name and none was given")]
     SeatRequired,
+    #[error("\"{action}\" books a calendar entry on the ticket's agent as a side effect; book it on purpose with the appointment call, or an org admin may allow it in policy")]
+    SchedulesAPerson { action: String },
     #[error("\"{action}\" needs {need} attachment(s); attach them with the file path, which isn't proven yet")]
     NeedsAttachment { action: String, need: i64 },
     #[error("the run's write cap ({cap}) is reached")]
@@ -163,6 +165,8 @@ pub struct AdvanceResult {
     /// For an unknown write: whether the read-back shows the step the action should have ended at.
     pub landed: Option<bool>,
     pub time_hours: Option<f64>,
+    /// The appointment a scheduling action made (`action_appointment_id` in Halo's answer), when the org allows such actions.
+    pub appointment_id: Option<i64>,
     pub result_recorded: bool,
 }
 
@@ -389,6 +393,12 @@ impl Broker {
             }
             .into());
         }
+        if action.default_appointment_type.is_some() && !policy.allow_appointment_actions {
+            return Err(Refusal::SchedulesAPerson {
+                action: action.name.clone(),
+            }
+            .into());
+        }
         if action.min_attachments > 0 {
             return Err(Refusal::NeedsAttachment {
                 action: action.name.clone(),
@@ -560,8 +570,17 @@ impl Broker {
         )
         .await?;
         let sent = self.send(who, write).await;
+        let mut appointment_id = None;
         let (unknown, halo_error) = match sent {
-            Ok(r) if (200..300).contains(&r.status) => (false, None),
+            Ok(r) if (200..300).contains(&r.status) => {
+                appointment_id = r
+                    .body
+                    .get(0)
+                    .and_then(|a| i(a, "action_appointment_id"))
+                    .or_else(|| i(&r.body, "action_appointment_id"))
+                    .filter(|n| *n > 0);
+                (false, None)
+            }
             Ok(r) => (false, Some((r.status, halo_reason(&r.body)))),
             Err(TransportError::NeedsSignIn(m)) => return Err(BrokerError::NeedsSignIn(m)),
             Err(TransportError::Denied { rule, key }) => {
@@ -610,6 +629,7 @@ impl Broker {
             unknown,
             landed,
             time_hours,
+            appointment_id,
             result_recorded: recorded,
         })
     }

@@ -121,7 +121,7 @@ impl FakeHalo {
           {"step_id": 1, "name": "Start", "isstart": true, "isend": false, "actions": [fa(100, 1, 2)]},
           {"step_id": 2, "name": "Triage", "isstart": false, "isend": false, "actions": [
               fa(107, 2, 3), fa(167, 2, 3), fa(150, 2, 3), fa(151, 2, 3), conditional, restricted, fa(154, 2, 3), fa(155, 2, 3), fa(156, 2, 3)]},
-          {"step_id": 3, "name": "Scheduling", "isstart": false, "isend": false, "actions": [fa(141, 3, 4), fa(283, 3, 4), fa(157, 3, 4)]},
+          {"step_id": 3, "name": "Scheduling", "isstart": false, "isend": false, "actions": [fa(141, 3, 4), fa(283, 3, 4), fa(157, 3, 4), fa(158, 3, 4)]},
           {"step_id": 4, "name": "Complete", "isstart": false, "isend": true, "actions": []}
         ]})
     }
@@ -186,6 +186,9 @@ impl FakeHalo {
             ),
         );
         m.insert(141, outcome(141, "Complete", 8, vec![note(3), time(3)]));
+        let mut sched = outcome(158, "Schedule Visit", 23, vec![]);
+        sched["defaultappointmenttype"] = json!(3);
+        m.insert(158, sched);
         m.insert(
             157,
             outcome(
@@ -354,9 +357,12 @@ impl Transport for FakeHalo {
             }),
             PostMode::Ok => {
                 self.apply_post(req.body.as_ref().unwrap());
+                let oid = req.body.as_ref().unwrap()[0]["outcome_id"]
+                    .as_i64()
+                    .unwrap();
                 Ok(HaloResponse {
                     status: 201,
-                    body: json!([{"id": 1}]),
+                    body: json!({"id": 1, "action_appointment_id": if oid == 158 { 7 } else { 0 }}),
                 })
             }
             PostMode::TimeoutAfterLanding => {
