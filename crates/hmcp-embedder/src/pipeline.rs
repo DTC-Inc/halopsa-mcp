@@ -96,9 +96,7 @@ async fn process_all_tickets(
     let mut page = 1;
     let mut total_processed = 0i64;
     // First pass: count total
-    let (_, total_tickets) = client
-        .list_tickets(1, 1, &TicketFilter::default())
-        .await?;
+    let (_, total_tickets) = client.list_tickets(1, 1, &TicketFilter::default()).await?;
     db.update_job_progress(job.id, 0, total_tickets).await?;
 
     loop {
@@ -111,10 +109,7 @@ async fn process_all_tickets(
         }
 
         for ticket_value in &tickets {
-            let ticket_id = ticket_value
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let ticket_id = ticket_value.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
 
             if ticket_id == 0 {
                 continue;
@@ -187,7 +182,10 @@ async fn embed_ticket(
     }
 
     // Fetch actions
-    let actions_raw = client.list_actions(ticket_id, true).await.unwrap_or_default();
+    let actions_raw = client
+        .list_actions(ticket_id, true)
+        .await
+        .unwrap_or_default();
     let action_inputs: Vec<ActionChunkInput> = actions_raw
         .iter()
         .map(|a| ActionChunkInput {
@@ -197,10 +195,7 @@ async fn embed_ticket(
                 .unwrap_or("")
                 .to_string(),
             who: a.get("who").and_then(|v| v.as_str()).map(String::from),
-            outcome: a
-                .get("outcome")
-                .and_then(|v| v.as_str())
-                .map(String::from),
+            outcome: a.get("outcome").and_then(|v| v.as_str()).map(String::from),
             date: a
                 .get("actiondate")
                 .and_then(|v| v.as_str())

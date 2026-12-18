@@ -1,17 +1,59 @@
 [workspace]
+resolver = "2"
 members = [
+    "crates/halo-engine",
+    "crates/hmcp-spec",
+    "crates/hmcp-sandbox",
+    "crates/hmcp-oauth",
+    "crates/hmcp-platform",
+    "crates/hmcp-store",
+    "crates/halopsa-mcp",
+    # Parked (semantic search): still members so they keep building, but out of the default build and CI.
     "crates/hmcp-common",
     "crates/hmcp-db-postgres",
-    "crates/hmcp-server",
     "crates/hmcp-embedder",
 ]
-resolver = "2"
+# `cargo build` and `cargo test` at the root cover the server and its parts; the parked crates are built by name.
+default-members = [
+    "crates/halo-engine",
+    "crates/hmcp-spec",
+    "crates/hmcp-sandbox",
+    "crates/hmcp-oauth",
+    "crates/hmcp-platform",
+    "crates/hmcp-store",
+    "crates/halopsa-mcp",
+]
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+hex = "0.4"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time", "process"] }
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+aes-gcm = "0.10"
 
 [profile.release]
 lto = true
 strip = true
 opt-level = "z"
+
+# QuickJS recursion depth in unoptimized builds: about 50 calls at the default stack without this, about 500 with it.
+[profile.dev.package.rquickjs-sys]
+opt-level = 2

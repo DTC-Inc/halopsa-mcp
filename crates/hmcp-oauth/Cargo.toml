@@ -1,0 +1,30 @@
+[package]
+name = "hmcp-oauth"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Generic OAuth 2.0 authorization-code + PKCE client: provider configs, authorize URL, callback exchange, refresh, revoke."
+
+[features]
+# Lets the token and revoke requests reach a fake vendor on 127.0.0.1 over http, and nothing else. Enable it only through
+# dev-dependencies: the server refuses to start if it is on (hmcp_platform::egress::relaxed_build).
+testing = ["hmcp-platform/relaxed-egress"]
+
+[dependencies]
+hmcp-platform = { path = "../hmcp-platform" }
+anyhow.workspace = true
+async-trait = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+url.workspace = true
+zeroize.workspace = true
+base64.workspace = true
+sha2.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+hmcp-oauth = { path = ".", features = ["testing"] }

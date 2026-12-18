@@ -1,34 +1,22 @@
-use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aes_gcm::aead::{Aead, KeyInit, OsRng};
-use aes_gcm::{AeadCore, Aes256Gcm};
 use async_trait::async_trait;
-use base64::Engine;
 use pgvector::Vector;
-use sha2::Digest;
 use sqlx::postgres::{PgPool, PgPoolOptions};
-use sqlx::Row;
-use zeroize::Zeroizing;
 
-use hmcp_common::config::access_token_ttl;
-use hmcp_common::db::{DbBackend, SemanticDb};
+use hmcp_common::db::SemanticDb;
 use hmcp_common::types::*;
-
-const BASE64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::STANDARD;
 
 const DEFAULT_EMBEDDING_DIM: i32 = 768;
 const META_KEY_EMBEDDING_DIM: &str = "embedding_dim";
 
 pub struct PostgresDb {
     pool: PgPool,
-    encryption_key: Zeroizing<[u8; 32]>,
 }
 
 impl PostgresDb {
     /// Connect to Postgres and initialize the schema.
-    pub async fn connect(database_url: &str, encryption_key: &str) -> Result<Self, String> {
+    pub async fn connect(database_url: &str) -> Result<Self, String> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
             .acquire_timeout(Duration::from_secs(10))
@@ -36,76 +24,19 @@ impl PostgresDb {
             .await
             .map_err(|e| format!("Failed to connect to Postgres: {e}"))?;
 
-        let hash = sha2::Sha256::digest(encryption_key.as_bytes());
-        let mut key = Zeroizing::new([0u8; 32]);
-        key.copy_from_slice(&hash);
-
-        let db = Self {
-            pool,
-            encryption_key: key,
-        };
+        let db = Self { pool };
 
         db.init_schema().await?;
         Ok(db)
     }
 
     async fn init_schema(&self) -> Result<(), String> {
-        // pgvector extension + core auth tables. Always safe to re-run.
-        sqlx::query(
-            "CREATE EXTENSION IF NOT EXISTS vector;
-
-             CREATE TABLE IF NOT EXISTS access_tokens (
-                 token TEXT PRIMARY KEY,
-                 halo_access_token TEXT NOT NULL,
-                 halo_refresh_token TEXT NOT NULL,
-                 created_at BIGINT NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_tokens_created ON access_tokens(created_at);
-
-             CREATE TABLE IF NOT EXISTS refresh_tokens (
-                 token TEXT PRIMARY KEY,
-                 halo_access_token TEXT NOT NULL,
-                 halo_refresh_token TEXT NOT NULL,
-                 created_at BIGINT NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_refresh_created ON refresh_tokens(created_at);",
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Core schema init failed: {e}"))?;
+        // The pgvector extension. Always safe to re-run. (This crate holds no tokens and no credentials: the old auth-token tables are gone.)
+        sqlx::query("CREATE EXTENSION IF NOT EXISTS vector;")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("Schema init failed: {e}"))?;
         Ok(())
-    }
-
-    fn hash_token(token: &str) -> String {
-        let hash = sha2::Sha256::digest(token.as_bytes());
-        format!("{hash:x}")
-    }
-
-    fn encrypt(&self, plaintext: &str) -> String {
-        let cipher = Aes256Gcm::new((&*self.encryption_key).into());
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-        let ciphertext = cipher
-            .encrypt(&nonce, plaintext.as_bytes())
-            .expect("AES-GCM encryption failed");
-        let mut combined = nonce.to_vec();
-        combined.extend_from_slice(&ciphertext);
-        BASE64.encode(&combined)
-    }
-
-    fn decrypt(&self, encoded: &str) -> Result<String, String> {
-        let combined = BASE64
-            .decode(encoded)
-            .map_err(|e| format!("Base64 decode failed: {e}"))?;
-        if combined.len() < 12 {
-            return Err("Ciphertext too short".into());
-        }
-        let (nonce_bytes, ciphertext) = combined.split_at(12);
-        let nonce = aes_gcm::Nonce::from_slice(nonce_bytes);
-        let cipher = Aes256Gcm::new((&*self.encryption_key).into());
-        let plaintext = cipher
-            .decrypt(nonce, ciphertext)
-            .map_err(|e| format!("Decryption failed: {e}"))?;
-        String::from_utf8(plaintext).map_err(|e| format!("UTF-8 decode failed: {e}"))
     }
 
     fn now_secs() -> i64 {
@@ -113,10 +44,6 @@ impl PostgresDb {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64
-    }
-
-    fn cutoff_secs(ttl: Duration) -> i64 {
-        Self::now_secs() - ttl.as_secs() as i64
     }
 
     /// Fetch the current embedding dimension from metadata, creating the chunks
@@ -160,176 +87,6 @@ impl PostgresDb {
         }
 
         Ok(())
-    }
-}
-
-#[async_trait]
-impl DbBackend for PostgresDb {
-    async fn insert_access_token(
-        &self,
-        mcp_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM access_tokens")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| format!("Count failed: {e}"))?;
-        if count >= 10_000 {
-            return Err("Token limit reached (10000)".into());
-        }
-
-        let hash = Self::hash_token(mcp_token);
-        let enc_at = self.encrypt(halo_access_token);
-        let enc_rt = self.encrypt(halo_refresh_token);
-        let now = Self::now_secs();
-
-        sqlx::query(
-            "INSERT INTO access_tokens (token, halo_access_token, halo_refresh_token, created_at)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (token) DO UPDATE SET
-                 halo_access_token = EXCLUDED.halo_access_token,
-                 halo_refresh_token = EXCLUDED.halo_refresh_token,
-                 created_at = EXCLUDED.created_at",
-        )
-        .bind(hash)
-        .bind(enc_at)
-        .bind(enc_rt)
-        .bind(now)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Insert failed: {e}"))?;
-        Ok(())
-    }
-
-    async fn get_access_token(&self, mcp_token: &str) -> Result<Option<(String, String)>, String> {
-        let hash = Self::hash_token(mcp_token);
-        let row = sqlx::query(
-            "SELECT halo_access_token, halo_refresh_token FROM access_tokens WHERE token = $1",
-        )
-        .bind(hash)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("Query failed: {e}"))?;
-
-        let Some(row) = row else { return Ok(None) };
-        let enc_at: String = row
-            .try_get(0)
-            .map_err(|e| format!("Column read failed: {e}"))?;
-        let enc_rt: String = row
-            .try_get(1)
-            .map_err(|e| format!("Column read failed: {e}"))?;
-        let at = self.decrypt(&enc_at)?;
-        let rt = self.decrypt(&enc_rt)?;
-        Ok(Some((at, rt)))
-    }
-
-    async fn update_halo_tokens(
-        &self,
-        mcp_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String> {
-        let hash = Self::hash_token(mcp_token);
-        let enc_at = self.encrypt(halo_access_token);
-        let enc_rt = self.encrypt(halo_refresh_token);
-
-        sqlx::query(
-            "UPDATE access_tokens SET halo_access_token = $1, halo_refresh_token = $2 WHERE token = $3",
-        )
-        .bind(enc_at)
-        .bind(enc_rt)
-        .bind(hash)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Update failed: {e}"))?;
-        Ok(())
-    }
-
-    async fn cleanup_expired_tokens(&self) -> Result<(), String> {
-        let cutoff = Self::cutoff_secs(Duration::from_secs(access_token_ttl()));
-        let refresh_cutoff = Self::cutoff_secs(Duration::from_secs(7 * 86400));
-
-        sqlx::query("DELETE FROM access_tokens WHERE created_at < $1")
-            .bind(cutoff)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("Cleanup access tokens failed: {e}"))?;
-
-        sqlx::query("DELETE FROM refresh_tokens WHERE created_at < $1")
-            .bind(refresh_cutoff)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("Cleanup refresh tokens failed: {e}"))?;
-        Ok(())
-    }
-
-    async fn insert_refresh_token(
-        &self,
-        mcp_refresh_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String> {
-        let hash = Self::hash_token(mcp_refresh_token);
-        let enc_at = self.encrypt(halo_access_token);
-        let enc_rt = self.encrypt(halo_refresh_token);
-        let now = Self::now_secs();
-
-        sqlx::query(
-            "INSERT INTO refresh_tokens (token, halo_access_token, halo_refresh_token, created_at)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (token) DO UPDATE SET
-                 halo_access_token = EXCLUDED.halo_access_token,
-                 halo_refresh_token = EXCLUDED.halo_refresh_token,
-                 created_at = EXCLUDED.created_at",
-        )
-        .bind(hash)
-        .bind(enc_at)
-        .bind(enc_rt)
-        .bind(now)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Insert refresh failed: {e}"))?;
-        Ok(())
-    }
-
-    async fn get_refresh_token(
-        &self,
-        mcp_refresh_token: &str,
-    ) -> Result<Option<(String, String)>, String> {
-        let hash = Self::hash_token(mcp_refresh_token);
-        let row = sqlx::query(
-            "SELECT halo_access_token, halo_refresh_token FROM refresh_tokens WHERE token = $1",
-        )
-        .bind(hash)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("Query failed: {e}"))?;
-
-        let Some(row) = row else { return Ok(None) };
-        let enc_at: String = row
-            .try_get(0)
-            .map_err(|e| format!("Column read failed: {e}"))?;
-        let enc_rt: String = row
-            .try_get(1)
-            .map_err(|e| format!("Column read failed: {e}"))?;
-        let at = self.decrypt(&enc_at)?;
-        let rt = self.decrypt(&enc_rt)?;
-        Ok(Some((at, rt)))
-    }
-
-    async fn delete_refresh_token(&self, mcp_refresh_token: &str) -> Result<(), String> {
-        let hash = Self::hash_token(mcp_refresh_token);
-        sqlx::query("DELETE FROM refresh_tokens WHERE token = $1")
-            .bind(hash)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("Delete failed: {e}"))?;
-        Ok(())
-    }
-
-    async fn backup(&self, _path: &Path) -> Result<(), String> {
-        Err("Postgres backend does not support in-process backup; use pg_dump or the Postgres physical backup tooling".into())
     }
 }
 
@@ -576,7 +333,11 @@ impl SemanticDb for PostgresDb {
     }
 
     async fn complete_job(&self, job_id: i64, error: Option<&str>) -> Result<(), String> {
-        let status = if error.is_some() { "failed" } else { "completed" };
+        let status = if error.is_some() {
+            "failed"
+        } else {
+            "completed"
+        };
         let now = Self::now_secs();
         sqlx::query(
             "UPDATE embed_jobs SET status = $1, finished_at = $2, error = $3 WHERE id = $4",
@@ -702,13 +463,12 @@ impl SemanticDb for PostgresDb {
     async fn alter_embedding_dimension(&self, dims: usize) -> Result<(), String> {
         let dims = dims as i32;
         // Check current dim; if unchanged, nothing to do.
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT value FROM metadata WHERE key = $1",
-        )
-        .bind(META_KEY_EMBEDDING_DIM)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("Read dim meta failed: {e}"))?;
+        let current: Option<String> =
+            sqlx::query_scalar("SELECT value FROM metadata WHERE key = $1")
+                .bind(META_KEY_EMBEDDING_DIM)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| format!("Read dim meta failed: {e}"))?;
 
         if current.as_deref() == Some(dims.to_string().as_str()) {
             return Ok(());

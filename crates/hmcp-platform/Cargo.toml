@@ -1,0 +1,36 @@
+[package]
+name = "hmcp-platform"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The parts every crate shares: config, Key Vault key wrapping and named secrets, the pinned-egress guard, the org-scoped database transaction, the per-org hash-chained audit log. Moved from dtc-mcp's platform crate (eba832c)."
+
+[features]
+# Helpers for other crates' tests: a fresh database per test, migrated, and a local Keys backend. Never in the server binary.
+testing = []
+# Egress::loopback_for_tests: lets a fake vendor on 127.0.0.1 be reached. Only ever through dev-dependencies; the server refuses to start if it is on.
+relaxed-egress = []
+
+[dependencies]
+anyhow.workspace = true
+async-trait = "0.1"
+axum.workspace = true
+base64.workspace = true
+aes-gcm.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hmcp-platform = { path = ".", features = ["testing", "relaxed-egress"] }

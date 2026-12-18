@@ -1,0 +1,33 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Ticketing 3.1", "version": "2" },
+  "servers": [{ "url": "/relative/base" }],
+  "paths": {
+    "/items/{item-id}": {
+      "get": {
+        "operationId": "get-item",
+        "summary": "Get an item",
+        "parameters": [{ "name": "item-id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "2XX": { "description": "ok", "content": { "application/vnd.api+json": { "schema": { "$ref": "#/components/schemas/Item" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "const": "item" },
+          "label": { "type": ["string", "null"] },
+          "pair": { "type": "array", "prefixItems": [{ "type": "string" }, { "type": "number" }] },
+          "weird key": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "securitySchemes": { "mtls": { "type": "mutualTLS" } }
+  }
+}

@@ -1,56 +1,34 @@
+# Local development only: a Postgres and the server. Production is dtc-infra's.
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: postgres:17
     environment:
-      POSTGRES_USER: ${HMCP_DB_USER:-hmcp}
-      POSTGRES_PASSWORD: ${HMCP_DB_PASSWORD:-hmcp}
-      POSTGRES_DB: ${HMCP_DB_NAME:-hmcp}
+      POSTGRES_USER: ${HMCP_DB_USER:?set HMCP_DB_USER}
+      POSTGRES_PASSWORD: ${HMCP_DB_PASSWORD:?set HMCP_DB_PASSWORD}
+      POSTGRES_DB: ${HMCP_DB_NAME:-halo_mcp}
     volumes:
-      - hmcp-postgres:/var/lib/postgresql/data
+      - halo-mcp-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${HMCP_DB_USER:-hmcp} -d ${HMCP_DB_NAME:-hmcp}"]
+      test: ["CMD-SHELL", "pg_isready -U ${HMCP_DB_USER} -d ${HMCP_DB_NAME:-halo_mcp}"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
 
-  hmcp-server:
+  halopsa-mcp:
     build:
       context: .
       dockerfile: Dockerfile
-      target: server
     ports:
       - "8080:8080"
     env_file: .env
     environment:
-      HMCP_DATABASE_URL: postgres://${HMCP_DB_USER:-hmcp}:${HMCP_DB_PASSWORD:-hmcp}@postgres:5432/${HMCP_DB_NAME:-hmcp}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      hmcp-embedder:
-        condition: service_started
-    restart: unless-stopped
-
-  hmcp-embedder:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: embedder
-    env_file: .env
-    environment:
-      HMCP_DATABASE_URL: postgres://${HMCP_DB_USER:-hmcp}:${HMCP_DB_PASSWORD:-hmcp}@postgres:5432/${HMCP_DB_NAME:-hmcp}
-      HMCP_EMBED_CACHE_DIR: /models
-    volumes:
-      - hmcp-models:/models
+      HMCP_PUBLIC_ADDR: 0.0.0.0:8080
+      HMCP_DATABASE_URL: postgres://${HMCP_DB_USER}:${HMCP_DB_PASSWORD}@postgres:5432/${HMCP_DB_NAME:-halo_mcp}
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  hmcp-postgres:
-    external: true
-    name: hmcp-postgres
-  hmcp-models:
-    external: true
-    name: hmcp-models
+  halo-mcp-postgres:

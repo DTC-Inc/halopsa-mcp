@@ -1,0 +1,45 @@
+# Builds the server's image and pushes it to ACR with GitHub's OIDC token (no stored credential): the identity
+# eastus2-prod-id-halomcpci0001 (AcrPush), federated to this repo's main (DTC-Inc/dtc-infra, infra/azure/environments/prod/halo-mcp.tf).
+# The repository variables ACR_PUSH_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are set once, by a person. The cluster root's
+# halo_mcp_image_tag (dtc-infra, infra/k8s/eastus2-prod-aks0001/halo-mcp) picks the SHA that runs.
+name: image
+on:
+  pull_request:
+    paths: ["Dockerfile", "crates/**", "migrations/**", "Cargo.*", ".github/workflows/image.yml"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  # A pull request proves the image builds and starts as the cluster runs it (non-root, read-only root), refusing to serve
+  # without its settings. Nothing is pushed.
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t halo-mcp:pr .
+      - name: refuses to start without its settings
+        run: |
+          set +e
+          docker run --rm --read-only --user 10001:10001 halo-mcp:pr serve
+          rc=$?
+          set -e
+          [ "$rc" != 0 ] || { echo "the image started with no configuration" >&2; exit 1; }
+  image:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.ACR_PUSH_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: az acr login --name eastus2prodcr0001
+      - run: |
+          img=eastus2prodcr0001.azurecr.io/dtc/halo-mcp
+          docker build -t $img:${GITHUB_SHA} .
+          docker push $img:${GITHUB_SHA}
