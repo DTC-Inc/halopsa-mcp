@@ -12,6 +12,12 @@
 //! schema), `interface` (the generated types and functions), `broker` (`advance`, forms, time, read-back), `policy` (who may do what).
 //! They are added here as modules, behind these three traits.
 #![allow(clippy::double_must_use)] // async_trait trips this lint on current clippy; the returned future is the only must_use
+pub mod broker;
+pub mod describe;
+pub mod guard;
+pub mod interface;
+pub mod policy;
+pub mod schema;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -76,11 +82,25 @@ pub enum TransportError {
     Unavailable(String),
     #[error("refused before it was sent: {0}")]
     Refused(String),
+    /// The credential broker (the vault) refused the call. It names the rule and the key; the broker turns it into a named refusal and
+    /// never retries it. Only the Gateway transport raises it.
+    #[error("the credential broker refused {rule}: {key}")]
+    Denied { rule: String, key: String },
+    /// The request may or may not have reached Halo (a timeout after sending). A write that gets this is "unknown", then read back.
+    #[error("no answer: {0}")]
+    NoAnswer(String),
 }
 
 #[async_trait]
 pub trait Transport: Send + Sync {
     async fn send(&self, who: &Caller, req: HaloRequest) -> Result<HaloResponse, TransportError>;
+
+    /// True when the transport's own credential layer forces the suppressors (`sendemail`, `hiddenfromuser` and the like) on every
+    /// write, so the broker must NOT put them in the body: the Gateway transport (the vault refuses those keys at any value).
+    /// The person transport leaves it false and the broker sets them from the org's policy. Nothing else in the broker changes.
+    fn suppressors_forced(&self) -> bool {
+        false
+    }
 }
 
 pub trait Clock: Send + Sync {
