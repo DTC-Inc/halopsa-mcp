@@ -785,6 +785,9 @@ impl Broker {
         body.insert("start_date".into(), json!(fmt(req.start)));
         body.insert("end_date".into(), json!(fmt(req.end)));
         body.insert("agent_id".into(), json!(agent));
+        // Nobody is told by Halo about a booking a seat makes; an org's admin turns notifying on in policy when that exists.
+        body.insert("inform_agents".into(), json!(false));
+        body.insert("inform_user".into(), json!(false));
         if let Some(sub) = &req.subject {
             body.insert("subject".into(), json!(sub));
         }

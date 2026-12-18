@@ -114,6 +114,11 @@ async fn an_appointment_is_one_checked_write_with_an_intent_row() {
     assert_eq!(w["appointment_type_id"], 3);
     assert_eq!(w["start_date"], "2026-12-18T17:00:00");
     assert_eq!(
+        (w["inform_agents"].clone(), w["inform_user"].clone()),
+        (json!(false), json!(false)),
+        "nobody is notified"
+    );
+    assert_eq!(
         ctx.fake.log.lock().unwrap().first().unwrap(),
         "audit halo.appointment.intent"
     );

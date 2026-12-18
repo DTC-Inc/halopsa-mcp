@@ -40,9 +40,93 @@ pub enum GuardRefusal {
     Malformed(String),
 }
 
-fn forbidden_key(k: &str) -> bool {
+/// Every bypass flag the v2 spec lists on Actions, Appointment and Attachment (read 2026-12-18), named so the fixed list is explicit and
+/// a test can walk it. The `_` prefix rule below also catches any a later Halo adds. Not per-org: no policy turns one on.
+pub const BYPASS_KEYS: &[&str] = &[
+    "_agent01_ok",
+    "_agent02_ok",
+    "_agent03_ok",
+    "_apply_ai_suggestions",
+    "_appointment01_ok",
+    "_appointment_force",
+    "_can_edit_billing_time",
+    "_canupdate",
+    "_canupdateuservisibility",
+    "_changeprivate",
+    "_dont_fire_automations",
+    "_dontupdate_devops",
+    "_dontupdate_jira",
+    "_dontupdate_pagerduty",
+    "_download_email_result",
+    "_faultForce",
+    "_forcereassign",
+    "_ignore_ai",
+    "_ignore_closure_comment_mandatory",
+    "_ignore_response_reassign",
+    "_ignore_translate",
+    "_importtype",
+    "_includeticketinresponse",
+    "_is_azure_mailbox",
+    "_iscountersign",
+    "_isimport",
+    "_isinboundsales",
+    "_isnotify",
+    "_isoutboundsales",
+    "_isportalagentnote",
+    "_isreplyaction",
+    "_kbduplicate01_ok",
+    "_maintenance01_ok",
+    "_maintenancesuggest01_ok",
+    "_match_additional_id",
+    "_match_integration_id",
+    "_match_integration_name",
+    "_match_thirdparty_id",
+    "_novalidate",
+    "_prevent_outgoing",
+    "_sendtweet",
+    "_slackaction",
+    "_ticketclash01_ok",
+    "_validate_travel",
+    "_warning",
+    "_cancomplete",
+    "_candelete",
+    "_collectionmaster",
+    "_dont_trigger_mentions",
+    "_dont_update_ticket",
+    "_force",
+    "_importemail",
+    "_iscloning",
+    "_recurringmaster",
+    "_validateonly",
+    "_alreadyuploaded",
+    "_enduserportalpdfprint",
+    "_is_new_version",
+    "_isnewticket",
+    "_start_transcription",
+    "_transcription_is_new_action",
+    "_transcription_started",
+    "_ignore_mandatory",
+    "dont_do_rules",
+    "ignoredatedoneisstartdate",
+];
+
+/// Notification keys: a caller can't turn one on. The broker itself sends the appointment's inform flags as false.
+const NOTIFY_KEYS: &[&str] = &[
+    "inform_agents",
+    "inform_user",
+    "followup_inform_agents",
+    "followup_inform_user",
+    "smsto",
+    "emailto",
+];
+
+fn forbidden_key(k: &str, v: &Value) -> bool {
     let l = k.to_ascii_lowercase();
-    l.starts_with('_')
+    if NOTIFY_KEYS.contains(&l.as_str()) {
+        return !matches!(v, Value::Bool(false) | Value::Null);
+    }
+    BYPASS_KEYS.iter().any(|b| b.eq_ignore_ascii_case(k))
+        || l.starts_with('_')
         || l.contains("charge")
         || l.contains("billable")
         || l.contains("invoice")
@@ -55,7 +139,7 @@ fn scan(v: &Value) -> Result<(), GuardRefusal> {
     match v {
         Value::Object(m) => {
             for (k, v) in m {
-                if forbidden_key(k) {
+                if forbidden_key(k, v) {
                     return Err(GuardRefusal::BodyKey(k.clone()));
                 }
                 scan(v)?;

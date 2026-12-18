@@ -661,3 +661,49 @@ fn the_allow_list_has_no_delete_no_put_no_configuration_write_and_no_bypass_keys
     .is_ok());
     assert!(check(&HaloRequest::get("/Tickets/5001")).is_ok());
 }
+
+#[test]
+fn every_named_bypass_flag_is_refused_on_every_write_path_for_every_org() {
+    use halo_engine::guard::BYPASS_KEYS;
+    let post = |path: &str, k: &str, v: Value| HaloRequest {
+        method: Method::Post,
+        path: path.into(),
+        query: vec![],
+        body: Some(json!([{ "ticket_id": 1, k: v }])),
+    };
+    assert!(BYPASS_KEYS.len() > 60, "the list is the spec's whole set");
+    for path in ["/Actions", "/Appointment", "/Attachment"] {
+        assert!(
+            check(&post(path, "ticket_id_ok", json!(1))).is_ok(),
+            "a harmless key passes, so the refusals below are about the key"
+        );
+        for k in BYPASS_KEYS {
+            for v in [json!(true), json!(false)] {
+                assert!(
+                    matches!(check(&post(path, k, v)), Err(GuardRefusal::BodyKey(_))),
+                    "{k} on {path}"
+                );
+            }
+        }
+        for k in [
+            "inform_agents",
+            "inform_user",
+            "followup_inform_agents",
+            "followup_inform_user",
+            "smsto",
+            "emailto",
+        ] {
+            assert!(
+                matches!(
+                    check(&post(path, k, json!(true))),
+                    Err(GuardRefusal::BodyKey(_))
+                ),
+                "{k}=true on {path}"
+            );
+        }
+    }
+    assert!(
+        check(&post("/Appointment", "inform_user", json!(false))).is_ok(),
+        "off is what the broker itself sends"
+    );
+}
