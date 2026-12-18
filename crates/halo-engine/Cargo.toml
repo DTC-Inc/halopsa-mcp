@@ -1,0 +1,15 @@
+[package]
+name = "halo-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The one Halo engine: describer, generated interface, broker. A pure library: it reaches Halo only through Transport, time only through Clock, the record only through AuditSink. No storage, no HTTP serving, no token."
+
+# This crate must stay free of: sqlx, axum, reqwest, hmcp-platform, hmcp-store. A test (tests/boundary.rs) reads this file and fails if one appears.
+[dependencies]
+async-trait = "0.1"
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

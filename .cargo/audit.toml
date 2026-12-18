@@ -1,0 +1,7 @@
+# cargo audit fails CI on any advisory not listed here. Each ignore says why it does not apply, and what ends it.
+[advisories]
+ignore = [
+  # libsqlite3-sys: a Cargo.lock entry for sqlx's optional sqlite driver. Nothing in the workspace enables it, so
+  # it is never compiled (cargo tree finds no path to it). Ends when sqlx's lockfile stops listing it.
+  "RUSTSEC-2026-0459",
+]

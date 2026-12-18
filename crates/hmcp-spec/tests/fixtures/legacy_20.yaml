@@ -1,0 +1,77 @@
+swagger: "2.0"
+info:
+  title: Legacy Inventory
+  version: 3
+host: inv.example.test
+basePath: /v3
+schemes: [https, http]
+securityDefinitions:
+  oauth:
+    type: oauth2
+    flow: accessCode
+    authorizationUrl: https://auth.example.test/authorize
+    tokenUrl: https://auth.example.test/token
+    scopes:
+      inventory: Everything
+  key:
+    type: apiKey
+    in: query
+    name: api_key
+paths:
+  /devices:
+    get:
+      operationId: devices_list
+      summary: List devices
+      parameters:
+        - name: site
+          in: query
+          type: string
+          required: true
+        - name: kinds
+          in: query
+          type: array
+          items:
+            type: string
+            enum: [laptop, phone]
+      responses:
+        200:
+          description: ok
+          schema:
+            type: array
+            items:
+              $ref: '#/definitions/Device'
+    post:
+      summary: Register a device
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/Device'
+        - name: file
+          in: formData
+          type: file
+      responses:
+        201:
+          description: created
+          schema:
+            $ref: '#/definitions/Device'
+        "200":
+          description: replaced
+          schema:
+            type: object
+            properties:
+              id: {type: string}
+definitions:
+  Device:
+    type: object
+    required: [name]
+    properties:
+      name: {type: string}
+      parts:
+        type: array
+        items:
+          $ref: '#/definitions/Device'
+      owner:
+        type: string
+        x-nullable: true

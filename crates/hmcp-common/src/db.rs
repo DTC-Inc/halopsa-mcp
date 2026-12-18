@@ -1,56 +1,6 @@
-use std::path::Path;
-
 use async_trait::async_trait;
 
 use crate::types::*;
-
-/// Core database operations (auth tokens, backups).
-#[async_trait]
-pub trait DbBackend: Send + Sync + 'static {
-    /// Store an MCP access token mapped to encrypted HaloPSA credentials.
-    /// Credentials stored: halo_access_token, halo_refresh_token.
-    async fn insert_access_token(
-        &self,
-        mcp_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String>;
-
-    /// Retrieve and decrypt HaloPSA tokens for an MCP access token.
-    /// Returns (halo_access_token, halo_refresh_token).
-    async fn get_access_token(&self, mcp_token: &str) -> Result<Option<(String, String)>, String>;
-
-    /// Update the HaloPSA tokens for an existing MCP access token (after refresh).
-    async fn update_halo_tokens(
-        &self,
-        mcp_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String>;
-
-    /// Delete expired access tokens and refresh tokens.
-    async fn cleanup_expired_tokens(&self) -> Result<(), String>;
-
-    /// Store an MCP refresh token mapped to encrypted HaloPSA credentials.
-    async fn insert_refresh_token(
-        &self,
-        mcp_refresh_token: &str,
-        halo_access_token: &str,
-        halo_refresh_token: &str,
-    ) -> Result<(), String>;
-
-    /// Retrieve HaloPSA tokens for an MCP refresh token.
-    async fn get_refresh_token(
-        &self,
-        mcp_refresh_token: &str,
-    ) -> Result<Option<(String, String)>, String>;
-
-    /// Delete an MCP refresh token (used during rotation).
-    async fn delete_refresh_token(&self, mcp_refresh_token: &str) -> Result<(), String>;
-
-    /// Create a database backup.
-    async fn backup(&self, path: &Path) -> Result<(), String>;
-}
 
 /// Semantic search database operations for ticket embeddings.
 #[async_trait]

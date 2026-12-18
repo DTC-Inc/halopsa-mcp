@@ -1,0 +1,111 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Ticketing", "version": "1.4.0" },
+  "servers": [{ "url": "https://{tenant}.example.test/api/v{ver}", "variables": { "tenant": { "default": "acme" }, "ver": { "default": "2" } } }],
+  "security": [{ "oauth": ["tickets.read", "tickets.write"] }, { "apiKey": [] }],
+  "paths": {
+    "/tickets": {
+      "get": {
+        "operationId": "listTickets",
+        "summary": "List tickets",
+        "description": "Returns tickets newest first.",
+        "tags": ["tickets"],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed", "on hold"] }, "description": "Filter by status" },
+          { "name": "limit", "in": "query", "required": true, "schema": { "type": "integer" } },
+          { "name": "X-Trace", "in": "header", "schema": { "type": "string" } },
+          { "name": "session", "in": "cookie", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "400": { "description": "bad" },
+          "200": { "description": "ok", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Ticket" } }, "example": [{ "id": 1 }] } } },
+          "201": { "description": "never preferred", "content": { "application/json": { "schema": { "type": "string" } } } }
+        }
+      },
+      "post": {
+        "operationId": "createTicket",
+        "summary": "Create a ticket",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewTicket" } } }
+        },
+        "responses": { "201": { "description": "created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } } }
+      }
+    },
+    "/tickets/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/TicketId" }, { "name": "expand", "in": "query", "schema": { "type": "string" } }],
+      "get": {
+        "operationId": "getTicket",
+        "summary": "Get one ticket",
+        "parameters": [{ "name": "expand", "in": "query", "required": true, "schema": { "type": "boolean" } }],
+        "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Ticket" } } } } }
+      },
+      "delete": {
+        "operationId": "getTicket",
+        "summary": "Delete a ticket",
+        "responses": { "204": { "description": "gone" } }
+      }
+    },
+    "/tickets/{id}/notes": {
+      "parameters": [{ "$ref": "#/components/parameters/TicketId" }],
+      "post": {
+        "summary": "Add a note",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["text"], "properties": { "id": { "type": "string" }, "text": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "ok" } }
+      },
+      "get": {
+        "summary": "List notes",
+        "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Note" } } } } } }
+      }
+    },
+    "/search": {
+      "post": {
+        "operationId": "search.tickets",
+        "summary": "Search tickets (a read by name, a write by method)",
+        "requestBody": { "content": { "application/json": { "schema": { "oneOf": [{ "type": "object", "properties": { "q": { "type": "string" } } }, { "type": "string" }] } } } },
+        "responses": { "200": { "description": "ok" } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "TicketId": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" }, "description": "Ticket id" }
+    },
+    "schemas": {
+      "Ticket": {
+        "type": "object",
+        "required": ["id", "status"],
+        "properties": {
+          "id": { "type": "integer", "example": 7 },
+          "status": { "type": "string", "enum": ["open", "closed"] },
+          "summary": { "type": "string", "nullable": true },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "parent": { "$ref": "#/components/schemas/Ticket" },
+          "notes": { "type": "array", "items": { "$ref": "#/components/schemas/Note" } },
+          "custom": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "Note": {
+        "type": "object",
+        "properties": { "text": { "type": "string" }, "ticket": { "$ref": "#/components/schemas/Ticket" } }
+      },
+      "NewTicket": {
+        "allOf": [
+          { "type": "object", "required": ["summary"], "properties": { "summary": { "type": "string" } } },
+          { "type": "object", "properties": { "priority": { "type": "integer", "enum": [1, 2, 3] }, "due": { "type": "string", "format": "date-time" } } }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "oauth": {
+        "type": "oauth2",
+        "flows": {
+          "authorizationCode": { "authorizationUrl": "https://auth.example.test/authorize", "tokenUrl": "https://auth.example.test/token", "scopes": { "tickets.read": "Read", "tickets.write": "Write", "admin": "Admin" } },
+          "clientCredentials": { "tokenUrl": "https://auth.example.test/token", "scopes": { "tickets.read": "Read" } }
+        }
+      },
+      "apiKey": { "type": "apiKey", "in": "header", "name": "X-Api-Key" },
+      "unused": { "type": "http", "scheme": "basic" }
+    }
+  }
+}

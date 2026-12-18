@@ -1,0 +1,42 @@
+[package]
+name = "halopsa-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The standalone HaloPSA MCP server: sign in with your own Halo account, then use Halo through MCP."
+
+[[bin]]
+name = "halopsa-mcp"
+path = "src/main.rs"
+
+[dependencies]
+halo-engine = { path = "../halo-engine" }
+hmcp-platform = { path = "../hmcp-platform" }
+hmcp-oauth = { path = "../hmcp-oauth" }
+hmcp-store = { path = "../hmcp-store" }
+hmcp-spec = { path = "../hmcp-spec" }
+hmcp-sandbox = { path = "../hmcp-sandbox" }
+anyhow.workspace = true
+async-trait = "0.1"
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hmcp-platform = { path = "../hmcp-platform", features = ["testing", "relaxed-egress"] }
+hmcp-oauth = { path = "../hmcp-oauth", features = ["testing"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

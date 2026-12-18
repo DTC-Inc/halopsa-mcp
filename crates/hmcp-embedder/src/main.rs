@@ -57,13 +57,10 @@ async fn main() {
         }
     };
 
-    // Database for job queue. The embedder never decrypts user tokens, but it
-    // shares the PostgresDb struct which holds an encryption key field, so we
-    // supply a throwaway key here.
-    let encryption_key = env::var("HMCP_ENCRYPTION_KEY")
-        .unwrap_or_else(|_| "embedder-only-key-not-used-for-tokens".to_string());
+    // Database for the job queue and the vector store. PARKED: this holds a service credential and an unscoped store of ticket text,
+    // so it is out of the default build and the server's deployment until its own design review.
     let db: Option<Arc<dyn SemanticDb>> = match env::var("HMCP_DATABASE_URL") {
-        Ok(url) => match PostgresDb::connect(&url, &encryption_key).await {
+        Ok(url) => match PostgresDb::connect(&url).await {
             Ok(pg) => {
                 let pg = Arc::new(pg);
                 if let Err(e) = pg.init_semantic_tables().await {

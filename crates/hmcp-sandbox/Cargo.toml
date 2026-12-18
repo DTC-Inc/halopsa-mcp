@@ -1,0 +1,23 @@
+[package]
+name = "hmcp-sandbox"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "QuickJS host for agent code: limits and the host-function bridge. Moved unchanged from dtc-mcp (eba832c)."
+
+[dependencies]
+anyhow.workspace = true
+async-trait = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+rquickjs = "0.14"
+oxc_allocator = "0.160"
+oxc_ast = "0.160"
+oxc_ast_visit = "0.160"
+oxc_parser = "0.160"
+oxc_span = "0.160"
+
+[dev-dependencies]
+hmcp-platform = { path = "../hmcp-platform", features = ["testing"] }
