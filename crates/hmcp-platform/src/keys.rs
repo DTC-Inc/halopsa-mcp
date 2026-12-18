@@ -50,6 +50,25 @@ pub fn from_config(cfg: &KeysConfig, http: reqwest::Client) -> Result<Arc<dyn Ke
     })
 }
 
+/// True when the file's folder, or any folder above it, holds a `.git` entry. The folder may not exist yet, so the nearest one that does is used.
+fn inside_a_git_tree(path: &std::path::Path) -> bool {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut dir = abs.parent();
+    while let Some(d) = dir {
+        if let Ok(real) = d.canonicalize() {
+            return real.ancestors().any(|a| a.join(".git").exists());
+        }
+        dir = d.parent();
+    }
+    false
+}
+
 // ---- Local ------------------------------------------------------------------------------------------------------------
 
 /// Development and tests: AES-256-GCM wraps the data key and secrets live in memory. Never in production (config refuses it).
@@ -78,6 +97,9 @@ impl LocalKeys {
     pub fn with_secrets_file(mut self, path: &str) -> Result<LocalKeys> {
         use std::os::unix::fs::PermissionsExt;
         let path = std::path::PathBuf::from(path);
+        if inside_a_git_tree(&path) {
+            bail!("the local secrets file is inside a git working tree; keep it outside every repository");
+        }
         if let Ok(meta) = std::fs::metadata(&path) {
             if meta.permissions().mode() & 0o077 != 0 {
                 bail!("the local secrets file is readable by others; run chmod 600 on it, or delete it");
@@ -518,6 +540,31 @@ mod tests {
             .unwrap();
         assert!(c.get_secret("halo-client-dtc-dev").await.unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_secrets_file_inside_a_git_tree_is_refused() {
+        let dir = std::env::temp_dir().join(format!("hmcp-keys-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for p in [
+            dir.join("secrets.json"),
+            dir.join("sub/secrets.json"),
+            dir.join("not-yet/made/secrets.json"),
+        ] {
+            let r = LocalKeys::new(&"ab".repeat(32))
+                .unwrap()
+                .with_secrets_file(p.to_str().unwrap());
+            assert!(r.is_err(), "{p:?} is inside a repository");
+        }
+        let outside = std::env::temp_dir().join(format!("hmcp-keys-out-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(LocalKeys::new(&"ab".repeat(32))
+            .unwrap()
+            .with_secrets_file(outside.join("s.json").to_str().unwrap())
+            .is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]
