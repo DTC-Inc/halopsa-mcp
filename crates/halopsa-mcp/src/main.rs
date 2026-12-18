@@ -58,6 +58,7 @@ async fn main() -> Result<()> {
                 client_id: need("--client-id")?,
                 scope: flag("--scope").unwrap_or_else(|| org::DEFAULT_SCOPE.to_string()),
                 approve_on_premise: rest.contains(&"--approve-on-premise"),
+                approve_custom_domain: rest.contains(&"--approve-custom-domain"),
             };
             let id = org::add(&st.db, &*st.keys, &st.http, &n, secret.trim()).await?;
             println!(
@@ -120,11 +121,31 @@ async fn serve(st: hmcp_platform::Shared) -> Result<()> {
         listener,
         router(app).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     let _ = stop_tx.send(true);
     let _ = refresher.await;
     Ok(())
+}
+
+/// Resolves on ctrl-c or SIGTERM. A rollout sends SIGTERM: without it the process is killed, and a refresh caught between Halo
+/// spending the old refresh token and the new one being stored loses that person's sign-in. Draining lets in-flight requests and
+/// the refresher finish (the pod's grace period is longer than the refresher's step).
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+    tracing::info!("shutting down: draining requests and letting the refresher finish");
 }
