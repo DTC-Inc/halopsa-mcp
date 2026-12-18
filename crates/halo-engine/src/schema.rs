@@ -111,6 +111,8 @@ pub struct ActionDef {
     pub uses_timer: bool,
     pub min_attachments: i64,
     pub default_appointment_type: Option<i64>,
+    /// A real agent the action moves the ticket to by its own defaults (`defaultagent` > 0; seen on dtcdev, where it reassigned a test ticket).
+    pub default_agent: Option<i64>,
     /// The action carries a charge rate: refused for a caller.
     pub charge_rate_set: bool,
     pub fields: Vec<FormField>,

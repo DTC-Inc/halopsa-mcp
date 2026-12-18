@@ -734,3 +734,28 @@ async fn an_action_that_books_a_calendar_entry_as_a_side_effect_is_refused_unles
         "the appointment Halo made is returned, not hidden"
     );
 }
+
+#[tokio::test]
+async fn an_action_whose_defaults_move_the_ticket_to_an_agent_is_refused_unless_the_call_names_the_agent(
+) {
+    // seen on dtcdev: "Need Staging" reassigned a test ticket to agent 28 through the action's own default agent
+    let ctx = Ctx::new(open_billing()).await;
+    assert!(matches!(
+        refusal(
+            ctx.advance(ctx.req(5001, "Need Staging"))
+                .await
+                .unwrap_err()
+        ),
+        Refusal::ReassignsTicket { agent: 28, .. }
+    ));
+    assert!(ctx.fake.posts().is_empty());
+    let mut named = ctx.req(5001, "Need Staging");
+    named.fields.insert("Re-assign".into(), json!("3"));
+    ctx.advance(named).await.unwrap();
+    let on = Ctx::new(Policy {
+        allow_default_reassign: true,
+        ..open_billing()
+    })
+    .await;
+    on.advance(on.req(5001, "Need Staging")).await.unwrap();
+}

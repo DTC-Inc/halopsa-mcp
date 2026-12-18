@@ -89,6 +89,8 @@ pub enum Refusal {
     SeatRequired,
     #[error("\"{action}\" books a calendar entry on the ticket's agent as a side effect; book it on purpose with the appointment call, or an org admin may allow it in policy")]
     SchedulesAPerson { action: String },
+    #[error("\"{action}\" moves the ticket to agent {agent} by its own defaults; say who the ticket goes to with the Re-assign field, or an org admin may allow it in policy")]
+    ReassignsTicket { action: String, agent: i64 },
     #[error("\"{action}\" needs {need} attachment(s); attach them with the file path, which isn't proven yet")]
     NeedsAttachment { action: String, need: i64 },
     #[error("the run's write cap ({cap}) is reached")]
@@ -472,6 +474,21 @@ impl Broker {
                 return Err(Refusal::FieldUnsupported {
                     action: action.name.clone(),
                     field: f.label.clone(),
+                }
+                .into());
+            }
+        }
+
+        // An action's own defaults can move the ticket to another agent; refuse unless the call names the agent.
+        if let Some(agent) = action.default_agent {
+            let names_agent = action.fields.iter().any(|f| {
+                f.target == FieldTarget::Key("new_agent".into())
+                    && supplied.contains_key(&f.field_id)
+            });
+            if !names_agent && !policy.allow_default_reassign {
+                return Err(Refusal::ReassignsTicket {
+                    action: action.name.clone(),
+                    agent,
                 }
                 .into());
             }

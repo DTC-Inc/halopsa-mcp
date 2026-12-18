@@ -377,6 +377,7 @@ pub async fn describe(t: &dyn Transport, who: &Caller) -> Result<OrgSchema, Desc
             uses_timer: b(&o, "usetimer"),
             min_attachments: i(&o, "minattachments").unwrap_or(0),
             default_appointment_type: i(&o, "defaultappointmenttype").filter(|v| *v > 0),
+            default_agent: i(&o, "defaultagent").filter(|v| *v > 0),
             charge_rate_set: i(&o, "chargerate").is_some_and(|v| v >= 0),
             fields,
         });

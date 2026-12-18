@@ -42,6 +42,8 @@ pub struct Policy {
     /// 2026-12-18: "Schedule Field Visit" made appointment 7 for the agent the ticket was assigned to, with nobody asked). Default off:
     /// such an action is refused, and `book_appointment` is how a caller books one on purpose.
     pub allow_appointment_actions: bool,
+    /// Allow an action whose own defaults move the ticket to a named agent when the call doesn't name one.
+    pub allow_default_reassign: bool,
     pub time: TimeRule,
     /// A signature line appended to the note, `{seat}` replaced by the caller's seat. None for a new org.
     pub signature: Option<String>,
@@ -60,6 +62,7 @@ impl Policy {
             billing_fields_allowed: vec![],
             allow_conditional_actions: false,
             allow_appointment_actions: false,
+            allow_default_reassign: false,
             time: TimeRule::CallerSupplies,
             signature: None,
             scope: Scope::default(),
