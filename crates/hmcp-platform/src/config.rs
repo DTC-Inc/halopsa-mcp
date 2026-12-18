@@ -24,8 +24,12 @@ pub enum KeysConfig {
         token_file: Option<String>,
         kek_name: String,
     },
-    /// Local development and tests only: a 32-byte key (hex) wraps data keys, and secrets live in memory.
-    Local { kek_hex: Zeroizing<String> },
+    /// Local development and tests only: a 32-byte key (hex) wraps data keys, and secrets live in memory, or in the 0600 JSON file
+    /// `HMCP_LOCAL_SECRETS_FILE` names, so `org add` and `serve` (two processes) see the same secrets.
+    Local {
+        kek_hex: Zeroizing<String>,
+        secrets_file: Option<String>,
+    },
 }
 
 #[derive(Clone)]
@@ -94,6 +98,7 @@ pub fn keys_from_env(env: &Env) -> Result<KeysConfig> {
                 kek_hex: secret("HMCP_LOCAL_KEK")?.context(
                     "HMCP_LOCAL_KEK (64 hex characters) is required for HMCP_KEYS_PROVIDER=local",
                 )?,
+                secrets_file: var("HMCP_LOCAL_SECRETS_FILE"),
             }
         }
         other => bail!("HMCP_KEYS_PROVIDER must be keyvault or local, not {other:?}"),

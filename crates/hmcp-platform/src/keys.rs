@@ -36,7 +36,16 @@ pub trait Keys: Send + Sync {
 
 pub fn from_config(cfg: &KeysConfig, http: reqwest::Client) -> Result<Arc<dyn Keys>> {
     Ok(match cfg {
-        KeysConfig::Local { kek_hex } => Arc::new(LocalKeys::new(kek_hex.trim())?),
+        KeysConfig::Local {
+            kek_hex,
+            secrets_file,
+        } => {
+            let k = LocalKeys::new(kek_hex.trim())?;
+            Arc::new(match secrets_file {
+                Some(f) => k.with_secrets_file(f)?,
+                None => k,
+            })
+        }
         KeysConfig::KeyVault { .. } => Arc::new(AzureKeys::new(cfg.clone(), http)),
     })
 }
@@ -47,6 +56,8 @@ pub fn from_config(cfg: &KeysConfig, http: reqwest::Client) -> Result<Arc<dyn Ke
 pub struct LocalKeys {
     kek: [u8; 32],
     secrets: Mutex<HashMap<String, Zeroizing<String>>>,
+    /// Where the secrets are kept between processes (0600, JSON), when asked for.
+    file: Option<std::path::PathBuf>,
 }
 
 impl LocalKeys {
@@ -58,7 +69,43 @@ impl LocalKeys {
         Ok(LocalKeys {
             kek,
             secrets: Mutex::new(HashMap::new()),
+            file: None,
         })
+    }
+
+    /// Keeps the secrets in a file (mode 0600, written whole through a temporary file and renamed), loading what is there. For one
+    /// developer's machine, so that `org add` and `serve` run as two processes see the same client secrets.
+    pub fn with_secrets_file(mut self, path: &str) -> Result<LocalKeys> {
+        let path = std::path::PathBuf::from(path);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let m: HashMap<String, String> =
+                serde_json::from_str(&text).context("the local secrets file isn't JSON")?;
+            *self.secrets.get_mut() = m.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect();
+        }
+        self.file = Some(path);
+        Ok(self)
+    }
+
+    fn persist(&self, m: &HashMap<String, Zeroizing<String>>) -> Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let Some(path) = &self.file else {
+            return Ok(());
+        };
+        let plain: HashMap<&str, &str> = m.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let body = Zeroizing::new(serde_json::to_vec(&plain)?);
+        let tmp = path.with_extension("tmp");
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .context("writing the local secrets file")?;
+        f.write_all(&body)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path).context("replacing the local secrets file")?;
+        Ok(())
     }
 }
 
@@ -101,16 +148,15 @@ impl Keys for LocalKeys {
         Ok(self.secrets.lock().await.get(name).cloned())
     }
     async fn set_secret(&self, name: &str, value: &str) -> Result<()> {
-        self.secrets
-            .lock()
-            .await
-            .insert(name.to_string(), Zeroizing::new(value.to_string()));
-        Ok(())
+        let mut g = self.secrets.lock().await;
+        g.insert(name.to_string(), Zeroizing::new(value.to_string()));
+        self.persist(&g)
     }
     async fn delete_secret(&self, name: &str) -> Result<()> {
         check_secret_name(name)?;
-        self.secrets.lock().await.remove(name);
-        Ok(())
+        let mut g = self.secrets.lock().await;
+        g.remove(name);
+        self.persist(&g)
     }
 }
 
@@ -430,6 +476,42 @@ mod tests {
         assert!(check_secret_name("hmcp-halo-oauth-secret").is_ok());
         assert!(check_secret_name("a/b").is_err());
         assert!(check_secret_name("a_b").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_secrets_file_is_shared_between_two_keys_objects_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hmcp-keys-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("secrets.json");
+        let path = f.to_str().unwrap();
+        let a = LocalKeys::new(&"ab".repeat(32))
+            .unwrap()
+            .with_secrets_file(path)
+            .unwrap();
+        a.set_secret("halo-client-dtc-dev", "test-secret-not-real")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // Another process starting later reads it.
+        let b = LocalKeys::new(&"ab".repeat(32))
+            .unwrap()
+            .with_secrets_file(path)
+            .unwrap();
+        assert_eq!(
+            &**b.get_secret("halo-client-dtc-dev").await.unwrap().unwrap(),
+            "test-secret-not-real"
+        );
+        b.delete_secret("halo-client-dtc-dev").await.unwrap();
+        let c = LocalKeys::new(&"ab".repeat(32))
+            .unwrap()
+            .with_secrets_file(path)
+            .unwrap();
+        assert!(c.get_secret("halo-client-dtc-dev").await.unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

@@ -268,6 +268,7 @@ pub async fn harness_with(opts: Options) -> Harness {
         database_url: zeroize::Zeroizing::new(db.url.clone()),
         keys: KeysConfig::Local {
             kek_hex: zeroize::Zeroizing::new("ab".repeat(32)),
+            secrets_file: None,
         },
         trusted_proxy_hops: Some(0),
         family_ttl_hours: 168,
