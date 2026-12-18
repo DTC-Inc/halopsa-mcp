@@ -32,3 +32,4 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 hmcp-platform = { path = "../hmcp-platform", features = ["testing"] }
 # The tests run fake vendors on 127.0.0.1; the production build never has this feature (see main.rs).
 hmcp-oauth = { path = "../hmcp-oauth", features = ["testing"] }
+serde_json.workspace = true

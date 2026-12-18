@@ -34,12 +34,26 @@ create table hmcp.org (
 );
 alter table hmcp.org enable row level security;
 alter table hmcp.org force row level security;
--- An org row holds nothing secret (a URL, a client id, the name of a secret), and every request starts by finding its org from
--- the path; so any scope reads it, and only the system scope writes it.
-create policy org_read on hmcp.org for select using (true);
+-- An org row is read by its own scope (its Halo URL, client id and the NAME of its client secret), and by the system scope (the
+-- refresher and the operator's `org` commands, which walk the orgs one by one). No org scope reads another org's row, and no scope
+-- but the system one lists them. Only the system scope writes.
+create policy org_read on hmcp.org for select using (id = hmcp.cur_org() or hmcp.in_system_scope());
 create policy org_insert on hmcp.org for insert with check (hmcp.in_system_scope());
 create policy org_update on hmcp.org for update using (hmcp.in_system_scope()) with check (hmcp.in_system_scope());
 create policy org_delete on hmcp.org for delete using (hmcp.in_system_scope());
+
+-- The one thing that reads an org before the request's scope can be set: the slug in the path. It is exact-match (it can't list),
+-- and it returns only what the route needs to decide: id, state, Halo host and tenant. Never the client id or the secret's name.
+-- It is the single place that steps into the system scope, for the length of this one statement, and puts the caller's scope back.
+-- (SECURITY DEFINER wouldn't help: the table is FORCEd, so its owner is bound as well.)
+create function hmcp.org_resolve(p_slug text) returns table (id uuid, state text, halo_base_url text, halo_tenant text)
+language plpgsql as $$
+declare prev text := coalesce(current_setting('app.scope', true), '');
+begin
+  perform set_config('app.scope', 'system', true);
+  return query select o.id, o.state, o.halo_base_url, o.halo_tenant from hmcp.org o where o.slug = p_slug;
+  perform set_config('app.scope', prev, true);
+end $$;
 
 -- A person is a Halo agent of one organization, and is KEYED by (org, Halo agent id), never by email: any org's Halo admin can
 -- create an agent with someone else's address, so the address is display only. Every table that names a person carries the pair,

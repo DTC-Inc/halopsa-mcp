@@ -8,8 +8,11 @@ create table hmcp.org_schema (
   version     integer not null,
   hash        text not null,
   body        jsonb not null,
+  -- Which person wrote this version: only an org admin's token writes a new one, never a caller's (the engine enforces it).
+  written_by_agent bigint,
   created_at  timestamptz not null default now(),
-  unique (org_id, version)
+  unique (org_id, version),
+  foreign key (org_id, written_by_agent) references hmcp.person (org_id, halo_agent_id)
 );
 alter table hmcp.org_schema enable row level security;
 alter table hmcp.org_schema force row level security;

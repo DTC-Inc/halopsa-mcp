@@ -85,6 +85,9 @@ pub enum CheckError { Refused(String), Transient(String) }
 
 /// One organization's Halo instance, as the operator registered it.
 #[derive(Clone, Debug)]
+pub struct OrgRef { pub id: Uuid, pub state: String, pub halo_base_url: String, pub halo_tenant: String }
+
+#[derive(Clone, Debug)]
 pub struct OrgRow {
     pub id: Uuid, pub slug: String, pub name: String, pub halo_base_url: String, pub halo_tenant: String, pub halo_client_id: String,
     pub halo_secret_ref: String, pub halo_scope: String, pub state: String,
@@ -142,10 +145,12 @@ impl Store {
         Ok(r.map(|r| org_row(&r)))
     }
 
-    /// The organization's row, by the slug in the URL a person added. `None` for a slug nobody registered.
-    pub async fn org_by_slug(&self, slug: &str) -> anyhow::Result<Option<OrgRow>> {
-        let r = sqlx::query("select id, slug, name, halo_base_url, halo_tenant, halo_client_id, halo_secret_ref, halo_scope, state from hmcp.org where slug = $1").bind(slug).fetch_optional(&self.db).await?;
-        Ok(r.map(|r| org_row(&r)))
+    /// What a route may know of an organization before it is scoped to it, from the slug in the URL a person added: `None` for a slug
+    /// nobody registered. One exact-match function (`hmcp.org_resolve`); it can't list organizations and returns no secret's name.
+    /// A route then treats a paused org like an unknown one, and reads the full row with `org(id)` under that org's scope.
+    pub async fn org_by_slug(&self, slug: &str) -> anyhow::Result<Option<OrgRef>> {
+        let r = sqlx::query("select id, state, halo_base_url, halo_tenant from hmcp.org_resolve($1)").bind(slug).fetch_optional(&self.db).await?;
+        Ok(r.map(|r| OrgRef { id: r.get("id"), state: r.get("state"), halo_base_url: r.get("halo_base_url"), halo_tenant: r.get("halo_tenant") }))
     }
 
     /// The OAuth provider of one organization's Halo: its authorize and token URLs on its own instance, its client id, and the client
@@ -278,9 +283,12 @@ impl Store {
         Ok(done)
     }
 
-    /// Every organization's id (the org table is readable in any scope; this is how a background job walks org by org).
+    /// Every organization's id (system scope: the refresher and the operator's commands only; they then work org by org under that org's own scope).
     pub async fn org_ids(&self) -> anyhow::Result<Vec<Uuid>> {
-        Ok(sqlx::query_scalar("select id from hmcp.org order by created_at").fetch_all(&self.db).await?)
+        let mut tx = scope::begin(&self.db, Scope::System).await?;
+        let ids = sqlx::query_scalar("select id from hmcp.org order by created_at").fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(ids)
     }
 
     /// The person's own connections, one row per vendor.

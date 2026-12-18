@@ -12,6 +12,7 @@ async fn main() -> Result<()> {
     let cfg = Config::from_env()?;
     let opts = hmcp_platform::connect_options(&cfg.database_url)?;
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(10).connect_with(opts).await?;
+    hmcp_platform::require_rls_bound_role(&db, &cfg.env).await?;
     hmcp_platform::migrate(&db).await?;
     tracing::info!("migrated; the MCP endpoint is not wired yet");
     Ok(())
