@@ -58,17 +58,28 @@ pub struct Options {
 
 impl Options {
     pub fn from_config(cfg: &hmcp_platform::config::Config) -> Options {
-        Options { family_ttl: Duration::from_secs(cfg.family_ttl_hours.max(1) as u64 * 3600), trusted_proxy_hops: cfg.trusted_proxy_hops.unwrap_or(0), ..Options::default() }
+        Options {
+            family_ttl: Duration::from_secs(cfg.family_ttl_hours.max(1) as u64 * 3600),
+            trusted_proxy_hops: cfg.trusted_proxy_hops.unwrap_or(0),
+            ..Options::default()
+        }
     }
 }
 
 impl Default for Options {
     fn default() -> Options {
         Options {
-            access_ttl: Duration::from_secs(3600), refresh_ttl: Duration::from_secs(30 * 24 * 3600), code_ttl: Duration::from_secs(300),
+            access_ttl: Duration::from_secs(3600),
+            refresh_ttl: Duration::from_secs(30 * 24 * 3600),
+            code_ttl: Duration::from_secs(300),
             family_ttl: Duration::from_secs(7 * 24 * 3600),
-            register_per_ip_hour: 30, register_per_org_hour: 120, register_global_hour: 300,
-            token_per_minute: 60, authorize_per_minute: 30, trusted_proxy_hops: 0, require_consent: true,
+            register_per_ip_hour: 30,
+            register_per_org_hour: 120,
+            register_global_hour: 300,
+            token_per_minute: 60,
+            authorize_per_minute: 30,
+            trusted_proxy_hops: 0,
+            require_consent: true,
         }
     }
 }
@@ -103,16 +114,25 @@ impl Local {
 }
 
 /// `<public>/o/<slug>`: the issuer of an organization's authorization server.
-pub(crate) fn issuer(public_url: &str, slug: &str) -> String { format!("{public_url}/o/{slug}") }
+pub(crate) fn issuer(public_url: &str, slug: &str) -> String {
+    format!("{public_url}/o/{slug}")
+}
 /// `<public>/o/<slug>/mcp`: the connector URL, and the resource tokens are issued for and accepted at.
-pub(crate) fn resource_url(public_url: &str, slug: &str) -> String { format!("{}/mcp", issuer(public_url, slug)) }
+pub(crate) fn resource_url(public_url: &str, slug: &str) -> String {
+    format!("{}/mcp", issuer(public_url, slug))
+}
 
 /// The whole HTTP surface. Serve it with connect info (`into_make_service_with_connect_info::<SocketAddr>()`): rate limits key on
 /// the peer address.
 pub fn router(app: App) -> Router {
     // Tokens, codes and consent tickets pass through these: never cached, security headers on every answer.
     let private = Router::new()
-        .route("/o/{slug}/mcp", post(rpc::post).get(rpc::not_allowed).delete(rpc::not_allowed))
+        .route(
+            "/o/{slug}/mcp",
+            post(rpc::post)
+                .get(rpc::not_allowed)
+                .delete(rpc::not_allowed),
+        )
         .route("/o/{slug}/oauth/register", post(oauth::register))
         .route("/o/{slug}/oauth/authorize", get(oauth::authorize))
         .route("/o/{slug}/halo/callback", get(oauth::halo_callback))
@@ -120,10 +140,22 @@ pub fn router(app: App) -> Router {
         .route("/o/{slug}/oauth/token", post(oauth::token))
         .layer(axum::middleware::map_response(guard::secure_response));
     Router::new()
-        .route("/o/{slug}/.well-known/oauth-protected-resource", get(oauth::resource_metadata))
-        .route("/.well-known/oauth-protected-resource/o/{slug}/mcp", get(oauth::resource_metadata))
-        .route("/o/{slug}/.well-known/oauth-authorization-server", get(oauth::server_metadata))
-        .route("/.well-known/oauth-authorization-server/o/{slug}", get(oauth::server_metadata))
+        .route(
+            "/o/{slug}/.well-known/oauth-protected-resource",
+            get(oauth::resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/o/{slug}/mcp",
+            get(oauth::resource_metadata),
+        )
+        .route(
+            "/o/{slug}/.well-known/oauth-authorization-server",
+            get(oauth::server_metadata),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server/o/{slug}",
+            get(oauth::server_metadata),
+        )
         .route("/healthz", get(|| async { "ok" }))
         .merge(private)
         .with_state(app)

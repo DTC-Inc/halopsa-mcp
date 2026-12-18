@@ -3,7 +3,10 @@
 use hmcp_spec::parse;
 
 fn rss_kb() -> u64 {
-    let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .unwrap();
     String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
 }
 
@@ -27,5 +30,8 @@ fn one_big_anchored_scalar_with_many_aliases_is_refused_before_it_is_built_and_m
     let err = parse(huge.as_bytes()).unwrap_err().to_string();
     let grew = rss_kb().saturating_sub(before) / 1024;
     assert!(err.contains("alias"), "{err}");
-    assert!(grew < 100, "the 20 MB scalar document stays bounded too: grew by {grew} MB");
+    assert!(
+        grew < 100,
+        "the 20 MB scalar document stays bounded too: grew by {grew} MB"
+    );
 }

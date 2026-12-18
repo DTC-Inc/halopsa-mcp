@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::response::Json;
-use axum::{Router, routing::post};
+use axum::{routing::post, Router};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -34,12 +34,12 @@ async fn main() {
     eprintln!("HaloPSA MCP Embedder v{}", env!("CARGO_PKG_VERSION"));
 
     let provider = env::var("HMCP_EMBED_PROVIDER").unwrap_or_else(|_| "local".into());
-    let model = env::var("HMCP_EMBED_MODEL")
-        .unwrap_or_else(|_| "BAAI/bge-base-en-v1.5".into());
+    let model = env::var("HMCP_EMBED_MODEL").unwrap_or_else(|_| "BAAI/bge-base-en-v1.5".into());
 
     let embedder: Arc<dyn embed::Embedder> = match provider.as_str() {
         "openai" => {
-            let api_key = env::var("HMCP_EMBED_API_KEY").expect("HMCP_EMBED_API_KEY required for openai provider");
+            let api_key = env::var("HMCP_EMBED_API_KEY")
+                .expect("HMCP_EMBED_API_KEY required for openai provider");
             let api_url = env::var("HMCP_EMBED_API_URL")
                 .unwrap_or_else(|_| "https://api.openai.com/v1/embeddings".into());
             eprintln!("Embedder: OpenAI ({model} via {api_url})");
@@ -116,7 +116,10 @@ async fn main() {
 
     let app = Router::new()
         .route("/embed", post(handle_embed))
-        .route("/health", axum::routing::get(|| async { Json(json!({"status": "ok"})) }))
+        .route(
+            "/health",
+            axum::routing::get(|| async { Json(json!({"status": "ok"})) }),
+        )
         .with_state(state);
 
     let addr: SocketAddr = format!("{host}:{port}").parse().unwrap();

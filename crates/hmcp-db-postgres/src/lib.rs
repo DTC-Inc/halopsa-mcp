@@ -32,12 +32,10 @@ impl PostgresDb {
 
     async fn init_schema(&self) -> Result<(), String> {
         // The pgvector extension. Always safe to re-run. (This crate holds no tokens and no credentials: the old auth-token tables are gone.)
-        sqlx::query(
-            "CREATE EXTENSION IF NOT EXISTS vector;",
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Schema init failed: {e}"))?;
+        sqlx::query("CREATE EXTENSION IF NOT EXISTS vector;")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("Schema init failed: {e}"))?;
         Ok(())
     }
 
@@ -47,7 +45,6 @@ impl PostgresDb {
             .unwrap_or_default()
             .as_secs() as i64
     }
-
 
     /// Fetch the current embedding dimension from metadata, creating the chunks
     /// table and index at the default dim if it doesn't yet exist.
@@ -336,7 +333,11 @@ impl SemanticDb for PostgresDb {
     }
 
     async fn complete_job(&self, job_id: i64, error: Option<&str>) -> Result<(), String> {
-        let status = if error.is_some() { "failed" } else { "completed" };
+        let status = if error.is_some() {
+            "failed"
+        } else {
+            "completed"
+        };
         let now = Self::now_secs();
         sqlx::query(
             "UPDATE embed_jobs SET status = $1, finished_at = $2, error = $3 WHERE id = $4",
@@ -462,13 +463,12 @@ impl SemanticDb for PostgresDb {
     async fn alter_embedding_dimension(&self, dims: usize) -> Result<(), String> {
         let dims = dims as i32;
         // Check current dim; if unchanged, nothing to do.
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT value FROM metadata WHERE key = $1",
-        )
-        .bind(META_KEY_EMBEDDING_DIM)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("Read dim meta failed: {e}"))?;
+        let current: Option<String> =
+            sqlx::query_scalar("SELECT value FROM metadata WHERE key = $1")
+                .bind(META_KEY_EMBEDDING_DIM)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| format!("Read dim meta failed: {e}"))?;
 
         if current.as_deref() == Some(dims.to_string().as_str()) {
             return Ok(());

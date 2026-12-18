@@ -7,7 +7,7 @@
 //! use them up. A renewal that panics (a bug, a number nobody expected) is caught where it happens: it is logged and skipped, the
 //! connection's next look is pushed out five minutes, and the refresher goes on with the rest (security review 2, N5: one bad
 //! vendor used to end renewal for everyone until the pod restarted).
-use crate::rotate::{Rotated, RotateParams};
+use crate::rotate::{RotateParams, Rotated};
 use crate::{Store, Subject};
 use futures_util::FutureExt;
 use sqlx::Row;
@@ -29,11 +29,23 @@ pub struct Options {
 }
 
 impl Default for Options {
-    fn default() -> Options { Options { interval: Duration::from_secs(60), retry_backoff: Duration::from_secs(2), batch: 200 } }
+    fn default() -> Options {
+        Options {
+            interval: Duration::from_secs(60),
+            retry_backoff: Duration::from_secs(2),
+            batch: 200,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TickReport { pub refreshed: u32, pub needs_sign_in: u32, pub transient: u32, pub skipped: u32, pub panicked: u32 }
+pub struct TickReport {
+    pub refreshed: u32,
+    pub needs_sign_in: u32,
+    pub transient: u32,
+    pub skipped: u32,
+    pub panicked: u32,
+}
 
 pub struct Refresher {
     store: Arc<Store>,
@@ -42,23 +54,35 @@ pub struct Refresher {
 }
 
 impl Refresher {
-    pub fn new(store: Arc<Store>, http: reqwest::Client, opts: Options) -> Refresher { Refresher { store, http, opts } }
+    pub fn new(store: Arc<Store>, http: reqwest::Client, opts: Options) -> Refresher {
+        Refresher { store, http, opts }
+    }
 
     /// Renews every connection that is due, organization by organization. Stops between connections when `shutdown` turns true.
     pub async fn tick(&self, shutdown: Option<&watch::Receiver<bool>>) -> TickReport {
         let mut report = TickReport::default();
         let orgs = match self.store.org_ids().await {
             Ok(o) => o,
-            Err(e) => { tracing::error!(error = %e, "the refresher couldn't list the organizations"); return report; }
+            Err(e) => {
+                tracing::error!(error = %e, "the refresher couldn't list the organizations");
+                return report;
+            }
         };
         for org in orgs {
-            if shutdown.map(|s| *s.borrow()).unwrap_or(false) { break; }
+            if shutdown.map(|s| *s.borrow()).unwrap_or(false) {
+                break;
+            }
             self.tick_org(org, shutdown, &mut report).await;
         }
         report
     }
 
-    async fn tick_org(&self, org: Uuid, shutdown: Option<&watch::Receiver<bool>>, report: &mut TickReport) {
+    async fn tick_org(
+        &self,
+        org: Uuid,
+        shutdown: Option<&watch::Receiver<bool>>,
+        report: &mut TickReport,
+    ) {
         let due = async {
             let mut tx = self.store.tx(org).await?;
             let rows = sqlx::query("select agent_id, vendor from hmcp.connection where state = 'connected' and next_refresh_at <= now() order by next_refresh_at limit $1")
@@ -68,13 +92,20 @@ impl Refresher {
         }.await;
         let due = match due {
             Ok(d) => d,
-            Err(e) => { tracing::error!(error = %e, "the refresher couldn't read the due connections"); return; }
+            Err(e) => {
+                tracing::error!(error = %e, "the refresher couldn't read the due connections");
+                return;
+            }
         };
         for row in due {
-            if shutdown.map(|s| *s.borrow()).unwrap_or(false) { break; }
+            if shutdown.map(|s| *s.borrow()).unwrap_or(false) {
+                break;
+            }
             let who = Subject::new(org, row.get("agent_id"));
             let vendor: String = row.get("vendor");
-            let outcome = std::panic::AssertUnwindSafe(self.one(&who, &vendor, report)).catch_unwind().await;
+            let outcome = std::panic::AssertUnwindSafe(self.one(&who, &vendor, report))
+                .catch_unwind()
+                .await;
             if outcome.is_err() {
                 // No payload in the log: a panic message can carry anything. The row keeps its state; a lease the work held is given
                 // back by its guard as the panic unwinds.
@@ -89,7 +120,10 @@ impl Refresher {
         let store = &self.store;
         // A lease in this process is already refreshing it: leave it.
         let lock = store.lock_for(who, vendor);
-        let Ok(_flight) = lock.try_lock() else { report.skipped += 1; return };
+        let Ok(_flight) = lock.try_lock() else {
+            report.skipped += 1;
+            return;
+        };
 
         let provider = match store.provider(who.org).await {
             Ok(p) => p,
@@ -103,12 +137,27 @@ impl Refresher {
         };
 
         for attempt in 0..2 {
-            let params = RotateParams { http: &self.http, provider: &provider, scope: None, skip_locked: true, cache_as: None };
+            let params = RotateParams {
+                http: &self.http,
+                provider: &provider,
+                scope: None,
+                skip_locked: true,
+                cache_as: None,
+            };
             match store.rotate(who, vendor, params).await {
-                Ok(Rotated::Fresh(_)) => { report.refreshed += 1; return; }
-                Ok(Rotated::Locked) | Ok(Rotated::NotConnected) | Ok(Rotated::Inactive) => { report.skipped += 1; return; }
+                Ok(Rotated::Fresh(_)) => {
+                    report.refreshed += 1;
+                    return;
+                }
+                Ok(Rotated::Locked) | Ok(Rotated::NotConnected) | Ok(Rotated::Inactive) => {
+                    report.skipped += 1;
+                    return;
+                }
                 // Refused: already marked, deleted and audited inside `rotate`. No second attempt, now or on any later tick.
-                Ok(Rotated::NeedsSignIn(_)) => { report.needs_sign_in += 1; return; }
+                Ok(Rotated::NeedsSignIn(_)) => {
+                    report.needs_sign_in += 1;
+                    return;
+                }
                 Ok(Rotated::Transient(reason)) => {
                     if attempt == 0 {
                         tracing::info!(vendor, reason = %reason, "a renewal failed; trying once more");
@@ -137,7 +186,9 @@ impl Refresher {
                 .bind(who.org).bind(who.agent).bind(vendor).bind(minutes).execute(&mut *tx).await?;
             tx.commit().await
         }.await;
-        if let Err(e) = r { tracing::error!(error = %e, "couldn't postpone a renewal"); }
+        if let Err(e) = r {
+            tracing::error!(error = %e, "couldn't postpone a renewal");
+        }
     }
 
     /// Counts a failed renewal, waits longer before the next, and at the fifth in a row asks the person to sign in again.
@@ -152,7 +203,11 @@ impl Refresher {
         }.await;
         match n {
             Ok(Some(n)) if n >= MAX_TRANSIENT_FAILURES => {
-                if let Err(e) = self.store.mark_needs_sign_in(who, vendor, "Halo can't be reached").await {
+                if let Err(e) = self
+                    .store
+                    .mark_needs_sign_in(who, vendor, "Halo can't be reached")
+                    .await
+                {
                     tracing::error!(error = %format!("{e:#}"), "couldn't record that Halo stayed unreachable");
                 }
             }
@@ -163,9 +218,16 @@ impl Refresher {
 }
 
 /// The server's loop: a tick every minute until `shutdown` turns true. Returns when it has.
-pub async fn run(store: Arc<Store>, http: reqwest::Client, shutdown: watch::Receiver<bool>) { run_with(store, http, Options::default(), shutdown).await }
+pub async fn run(store: Arc<Store>, http: reqwest::Client, shutdown: watch::Receiver<bool>) {
+    run_with(store, http, Options::default(), shutdown).await
+}
 
-pub async fn run_with(store: Arc<Store>, http: reqwest::Client, opts: Options, mut shutdown: watch::Receiver<bool>) {
+pub async fn run_with(
+    store: Arc<Store>,
+    http: reqwest::Client,
+    opts: Options,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let r = Refresher::new(store, http, opts.clone());
     let mut every = tokio::time::interval(opts.interval);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

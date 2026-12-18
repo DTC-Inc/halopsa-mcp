@@ -13,15 +13,27 @@ pub async fn purge_expired(db: &PgPool, batch: i64) -> Result<u64, sqlx::Error> 
     let mut tx = scope::begin(db, Scope::System).await?;
     let mut n = 0;
     // (table, key column, how long past expiry a row is kept). A used code stays a day so a replay of it is still recognized.
-    for (table, key, grace) in [("halo_login", "state_hash", "0 seconds"), ("mcp_consent", "ticket_hash", "0 seconds"), ("mcp_code", "code_hash", "1 day")] {
+    for (table, key, grace) in [
+        ("halo_login", "state_hash", "0 seconds"),
+        ("mcp_consent", "ticket_hash", "0 seconds"),
+        ("mcp_code", "code_hash", "1 day"),
+    ] {
         let sql = format!("delete from hmcp.{table} where {key} in (select {key} from hmcp.{table} where expires_at < now() - interval '{grace}' limit $1)");
-        n += sqlx::query(&sql).bind(batch).execute(&mut *tx).await?.rows_affected();
+        n += sqlx::query(&sql)
+            .bind(batch)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
     }
     tx.commit().await?;
     Ok(n)
 }
 
 pub(crate) async fn purge_if_due(db: &PgPool, local: &Local) {
-    if !local.purge_throttle.allow("purge") { return; }
-    if let Err(e) = purge_expired(db, BATCH).await { tracing::warn!(error = %e, "purging expired protocol rows failed"); }
+    if !local.purge_throttle.allow("purge") {
+        return;
+    }
+    if let Err(e) = purge_expired(db, BATCH).await {
+        tracing::warn!(error = %e, "purging expired protocol rows failed");
+    }
 }

@@ -18,11 +18,14 @@
 //! 4. on a refusal, mark the row `needs_sign_in` (token deleted, audited) and make no further attempt, but only if the row is still
 //!    the one this holder leased.
 use crate::seal::{self, OpenError};
-use crate::{life_secs, mark_needs_sign_in_conn, next_refresh_delay, sealed_from_row, CheckError, Store, Subject};
-use hmcp_platform::keys::Wrapped;
+use crate::{
+    life_secs, mark_needs_sign_in_conn, next_refresh_delay, sealed_from_row, CheckError, Store,
+    Subject,
+};
 use chrono::{DateTime, Duration, Utc};
-use hmcp_platform::scope::{self, Scope};
 use hmcp_oauth::{Provider, RefreshError};
+use hmcp_platform::keys::Wrapped;
+use hmcp_platform::scope::{self, Scope};
 use sqlx::Row;
 use std::time::Duration as StdDuration;
 use uuid::Uuid;
@@ -56,7 +59,6 @@ pub(crate) struct RotateParams<'a> {
     pub cache_as: Option<&'a str>,
 }
 
-
 /// How long the vendor has to answer a refresh.
 pub(crate) const DEFAULT_REFRESH_TIMEOUT: StdDuration = StdDuration::from_secs(15);
 /// How long sealing and storing the rotated token may take, every retry included.
@@ -72,40 +74,86 @@ const RETRIES: u32 = 5;
 
 /// Gives up a claimed row when the work is dropped before it finishes (the caller's request was cancelled), so the lease doesn't
 /// strand the row until it expires. Disarmed once the rotation has released the lease itself.
-struct LeaseGuard { db: sqlx::PgPool, who: Subject, vendor: String, id: Uuid, armed: bool }
+struct LeaseGuard {
+    db: sqlx::PgPool,
+    who: Subject,
+    vendor: String,
+    id: Uuid,
+    armed: bool,
+}
 
 impl Drop for LeaseGuard {
     fn drop(&mut self) {
-        if !self.armed { return; }
+        if !self.armed {
+            return;
+        }
         let (db, who, vendor, id) = (self.db.clone(), self.who, self.vendor.clone(), self.id);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move { let _ = release(&db, &who, &vendor, id).await; });
+            rt.spawn(async move {
+                let _ = release(&db, &who, &vendor, id).await;
+            });
         }
     }
 }
 
-async fn release(db: &sqlx::PgPool, who: &Subject, vendor: &str, id: Uuid) -> Result<(), sqlx::Error> {
+async fn release(
+    db: &sqlx::PgPool,
+    who: &Subject,
+    vendor: &str,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
     let mut tx = scope::begin(db, Scope::Org(who.org)).await?;
     sqlx::query("update hmcp.connection set refresh_lease_id = null, refresh_lease_until = null where org_id = $1 and agent_id = $2 and vendor = $3 and refresh_lease_id = $4")
         .bind(who.org).bind(who.agent).bind(vendor).bind(id).execute(&mut *tx).await?;
     tx.commit().await
 }
 
-enum Claim { Got { lease: Uuid, ct: Vec<u8>, nonce: Vec<u8>, wrapped: Wrapped }, Done(Rotated) }
+enum Claim {
+    Got {
+        lease: Uuid,
+        ct: Vec<u8>,
+        nonce: Vec<u8>,
+        wrapped: Wrapped,
+    },
+    Done(Rotated),
+}
 
 impl Store {
     /// How long a row is leased: the unwrap, the vendor call, the write window and a margin, from the configured values.
-    pub(crate) fn lease_len(&self) -> StdDuration { UNWRAP_TIMEOUT + self.refresh_timeout + self.write_budget + LEASE_MARGIN }
+    pub(crate) fn lease_len(&self) -> StdDuration {
+        UNWRAP_TIMEOUT + self.refresh_timeout + self.write_budget + LEASE_MARGIN
+    }
 
-    pub(crate) async fn rotate(&self, who: &Subject, vendor: &str, p: RotateParams<'_>) -> anyhow::Result<Rotated> {
+    pub(crate) async fn rotate(
+        &self,
+        who: &Subject,
+        vendor: &str,
+        p: RotateParams<'_>,
+    ) -> anyhow::Result<Rotated> {
         let (lease, ct, nonce, wrapped) = match self.claim(who, vendor, &p).await? {
-            Claim::Got { lease, ct, nonce, wrapped } => (lease, ct, nonce, wrapped),
+            Claim::Got {
+                lease,
+                ct,
+                nonce,
+                wrapped,
+            } => (lease, ct, nonce, wrapped),
             Claim::Done(r) => return Ok(r),
         };
-        let mut guard = LeaseGuard { db: self.db.clone(), who: *who, vendor: vendor.to_string(), id: lease, armed: true };
+        let mut guard = LeaseGuard {
+            db: self.db.clone(),
+            who: *who,
+            vendor: vendor.to_string(),
+            id: lease,
+            armed: true,
+        };
 
         // Key Vault unwrap: leased, but with no transaction and no pooled connection held.
-        let opened = match tokio::time::timeout(UNWRAP_TIMEOUT, seal::open(&*self.keys, who, vendor, &ct, &nonce, &wrapped)).await {
+        let opened = match tokio::time::timeout(
+            UNWRAP_TIMEOUT,
+            seal::open(&*self.keys, who, vendor, &ct, &nonce, &wrapped),
+        )
+        .await
+        {
             Ok(r) => r,
             Err(_) => Err(OpenError::Keys(anyhow::anyhow!("Key Vault took too long"))),
         };
@@ -118,7 +166,10 @@ impl Store {
             }
             Err(OpenError::Damaged) => {
                 // The wrapping key answered and the ciphertext didn't open: it was moved or altered. Nothing will fix it but a sign-in.
-                tracing::error!(vendor, "a stored sign-in failed authentication and was discarded");
+                tracing::error!(
+                    vendor,
+                    "a stored sign-in failed authentication and was discarded"
+                );
                 let reason = "the stored sign-in is damaged";
                 let mut tx = self.tx(who.org).await?;
                 mark_needs_sign_in_conn(&mut tx, who, vendor, reason, Some(lease)).await?;
@@ -130,21 +181,33 @@ impl Store {
         };
 
         // The vendor call: no transaction, no pooled connection, a short timeout.
-        let answer = match tokio::time::timeout(self.refresh_timeout, hmcp_oauth::refresh_scoped(p.http, p.provider, &old, p.scope)).await {
+        let answer = match tokio::time::timeout(
+            self.refresh_timeout,
+            hmcp_oauth::refresh_scoped(p.http, p.provider, &old, p.scope),
+        )
+        .await
+        {
             Ok(a) => a,
-            Err(_) => Err(RefreshError::Transient("the vendor took too long to answer".into())),
+            Err(_) => Err(RefreshError::Transient(
+                "the vendor took too long to answer".into(),
+            )),
         };
         drop(old);
 
         match answer {
             Err(RefreshError::Refused(reason)) => {
                 let mut tx = self.tx(who.org).await?;
-                let changed = mark_needs_sign_in_conn(&mut tx, who, vendor, &reason, Some(lease)).await?;
+                let changed =
+                    mark_needs_sign_in_conn(&mut tx, who, vendor, &reason, Some(lease)).await?;
                 tx.commit().await?;
                 guard.armed = false;
                 self.cache_drop(who, vendor);
                 // Not changed: the row is no longer the one this holder leased (reconnected, revoked, taken over). That state stands.
-                Ok(if changed { Rotated::NeedsSignIn(reason) } else { Rotated::NotConnected })
+                Ok(if changed {
+                    Rotated::NeedsSignIn(reason)
+                } else {
+                    Rotated::NotConnected
+                })
             }
             Err(RefreshError::Transient(reason)) => {
                 release(&self.db, who, vendor, lease).await?;
@@ -162,7 +225,12 @@ impl Store {
                     Some(rt) => {
                         let mut tries = 0;
                         loop {
-                            let failure = match tokio::time::timeout_at(deadline, seal::seal(&*self.keys, who, vendor, rt)).await {
+                            let failure = match tokio::time::timeout_at(
+                                deadline,
+                                seal::seal(&*self.keys, who, vendor, rt),
+                            )
+                            .await
+                            {
                                 Ok(Ok(s)) => break Some(s),
                                 Ok(Err(e)) => format!("{e:#}"),
                                 Err(_) => "the wrapping key took too long".to_string(),
@@ -181,7 +249,11 @@ impl Store {
                     None => None,
                 };
                 let refresh_exp = ts.refresh_expires_in.map(|s| now + life_secs(s));
-                let scopes: Option<Vec<String>> = ts.scope.as_deref().map(hmcp_oauth::split_scopes).filter(|s| !s.is_empty());
+                let scopes: Option<Vec<String>> = ts
+                    .scope
+                    .as_deref()
+                    .map(hmcp_oauth::split_scopes)
+                    .filter(|s| !s.is_empty());
                 let base = "update hmcp.connection set last_refreshed_at = now(), access_expires_at = $4, next_refresh_at = $5, refresh_failures = 0, updated_at = now(), scopes = coalesce($6, scopes), refresh_lease_id = null, refresh_lease_until = null";
                 let guarded = "where org_id = $1 and agent_id = $2 and vendor = $3 and state = 'connected' and refresh_lease_id = $7";
                 let sql = match &sealed {
@@ -190,12 +262,32 @@ impl Store {
                 };
                 let mut tries = 0;
                 let rows = loop {
-                    let q = sqlx::query(&sql).bind(who.org).bind(who.agent).bind(vendor).bind(expires_at).bind(next).bind(scopes.clone()).bind(lease);
+                    let q = sqlx::query(&sql)
+                        .bind(who.org)
+                        .bind(who.agent)
+                        .bind(vendor)
+                        .bind(expires_at)
+                        .bind(next)
+                        .bind(scopes.clone())
+                        .bind(lease);
                     let q = match &sealed {
-                        Some(s) => q.bind(s.ciphertext.clone()).bind(s.nonce.clone()).bind(s.wrapped.bytes.clone()).bind(s.wrapped.kek_name.clone()).bind(s.wrapped.kek_version.clone()).bind(refresh_exp),
+                        Some(s) => q
+                            .bind(s.ciphertext.clone())
+                            .bind(s.nonce.clone())
+                            .bind(s.wrapped.bytes.clone())
+                            .bind(s.wrapped.kek_name.clone())
+                            .bind(s.wrapped.kek_version.clone())
+                            .bind(refresh_exp),
                         None => q,
                     };
-                    let failure = match tokio::time::timeout_at(deadline, async { let mut tx = self.tx(who.org).await?; let r = q.execute(&mut *tx).await?; tx.commit().await?; Ok::<u64, sqlx::Error>(r.rows_affected()) }).await {
+                    let failure = match tokio::time::timeout_at(deadline, async {
+                        let mut tx = self.tx(who.org).await?;
+                        let r = q.execute(&mut *tx).await?;
+                        tx.commit().await?;
+                        Ok::<u64, sqlx::Error>(r.rows_affected())
+                    })
+                    .await
+                    {
                         Ok(Ok(n)) => break n,
                         Ok(Err(e)) => e.to_string(),
                         Err(_) => "the database took too long".to_string(),
@@ -229,7 +321,9 @@ impl Store {
                             self.cache_drop(who, vendor);
                             return Ok(Rotated::NeedsSignIn(reason));
                         }
-                        Err(CheckError::Transient(reason)) => return Ok(Rotated::Transient(reason)),
+                        Err(CheckError::Transient(reason)) => {
+                            return Ok(Rotated::Transient(reason))
+                        }
                     }
                 }
                 let cap = now + Duration::seconds(crate::MAX_ACCESS_LEASE);
@@ -237,7 +331,10 @@ impl Store {
                 if let Some(kind) = p.cache_as {
                     self.cache_put(who, vendor, kind, ts.access_token.clone(), lease_until);
                 }
-                Ok(Rotated::Fresh(Fresh { access_token: ts.access_token.clone(), expires_at: Some(lease_until) }))
+                Ok(Rotated::Fresh(Fresh {
+                    access_token: ts.access_token.clone(),
+                    expires_at: Some(lease_until),
+                }))
             }
         }
     }
@@ -245,53 +342,95 @@ impl Store {
     /// The pause before the next try, never past the budget's end.
     async fn backoff(&self, attempt: u32, deadline: tokio::time::Instant) {
         let pause = self.retry_base * 2u32.saturating_pow(attempt - 1);
-        tokio::time::sleep(pause.min(deadline.saturating_duration_since(tokio::time::Instant::now()))).await
+        tokio::time::sleep(
+            pause.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
+        )
+        .await
     }
 
     /// Step 1: lock the row for a moment, read its ciphertext, write the lease and commit: no network call, so no pooled connection is
     /// held while anything is slow. A row someone else holds a lease on is waited for (up to the lease's own length) or, for the
     /// refresher, skipped.
-    async fn claim(&self, who: &Subject, vendor: &str, p: &RotateParams<'_>) -> anyhow::Result<Claim> {
+    async fn claim(
+        &self,
+        who: &Subject,
+        vendor: &str,
+        p: &RotateParams<'_>,
+    ) -> anyhow::Result<Claim> {
         let lease_secs = self.lease_len().as_secs() as i32;
         let deadline = tokio::time::Instant::now() + self.lease_len() + StdDuration::from_secs(5);
         loop {
             let mut tx = self.tx(who.org).await?;
-            let lock = if p.skip_locked { "for update of c skip locked" } else { "for update of c" };
+            let lock = if p.skip_locked {
+                "for update of c skip locked"
+            } else {
+                "for update of c"
+            };
             // The organization's state is read in the same statement, so a refresh never starts against a paused organization.
             let row = sqlx::query(&format!(
                 "select c.state, c.needs_sign_in_reason, c.token_ciphertext, c.token_nonce, c.wrapped_dek, c.kek_name, c.kek_version, c.refresh_lease_until > now() as leased,
                         exists (select 1 from hmcp.org o where o.id = c.org_id and o.state = 'active') as api_active
                    from hmcp.connection c where c.org_id = $1 and c.agent_id = $2 and c.vendor = $3 {lock}"))
                 .bind(who.org).bind(who.agent).bind(vendor).fetch_optional(&mut *tx).await?;
-            let Some(row) = row else { return Ok(Claim::Done(if p.skip_locked { Rotated::Locked } else { Rotated::NotConnected })) };
+            let Some(row) = row else {
+                return Ok(Claim::Done(if p.skip_locked {
+                    Rotated::Locked
+                } else {
+                    Rotated::NotConnected
+                }));
+            };
             let state: String = row.get("state");
             match state.as_str() {
                 "connected" => {}
                 "needs_sign_in" => {
                     let reason: Option<String> = row.get("needs_sign_in_reason");
-                    return Ok(Claim::Done(Rotated::NeedsSignIn(reason.unwrap_or_else(|| "sign in again".into()))));
+                    return Ok(Claim::Done(Rotated::NeedsSignIn(
+                        reason.unwrap_or_else(|| "sign in again".into()),
+                    )));
                 }
                 _ => return Ok(Claim::Done(Rotated::NotConnected)),
             }
-            if !row.get::<bool, _>("api_active") { return Ok(Claim::Done(Rotated::Inactive)); }
+            if !row.get::<bool, _>("api_active") {
+                return Ok(Claim::Done(Rotated::Inactive));
+            }
             if row.get::<Option<bool>, _>("leased").unwrap_or(false) {
                 drop(tx);
-                if p.skip_locked { return Ok(Claim::Done(Rotated::Locked)); }
-                if tokio::time::Instant::now() >= deadline { return Ok(Claim::Done(Rotated::Transient("another renewal of this sign-in is taking too long".into()))); }
+                if p.skip_locked {
+                    return Ok(Claim::Done(Rotated::Locked));
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Ok(Claim::Done(Rotated::Transient(
+                        "another renewal of this sign-in is taking too long".into(),
+                    )));
+                }
                 tokio::time::sleep(StdDuration::from_millis(100)).await;
                 continue;
             }
             let Some((ct, nonce, wrapped)) = sealed_from_row(&row) else {
-                mark_needs_sign_in_conn(&mut tx, who, vendor, "the stored sign-in is missing", None).await?;
+                mark_needs_sign_in_conn(
+                    &mut tx,
+                    who,
+                    vendor,
+                    "the stored sign-in is missing",
+                    None,
+                )
+                .await?;
                 tx.commit().await?;
                 self.cache_drop(who, vendor);
-                return Ok(Claim::Done(Rotated::NeedsSignIn("the stored sign-in is missing".into())));
+                return Ok(Claim::Done(Rotated::NeedsSignIn(
+                    "the stored sign-in is missing".into(),
+                )));
             };
             let lease = Uuid::new_v4();
             sqlx::query("update hmcp.connection set refresh_lease_id = $4, refresh_lease_until = now() + make_interval(secs => $5) where org_id = $1 and agent_id = $2 and vendor = $3")
                 .bind(who.org).bind(who.agent).bind(vendor).bind(lease).bind(lease_secs).execute(&mut *tx).await?;
             tx.commit().await?;
-            return Ok(Claim::Got { lease, ct, nonce, wrapped });
+            return Ok(Claim::Got {
+                lease,
+                ct,
+                nonce,
+                wrapped,
+            });
         }
     }
 }

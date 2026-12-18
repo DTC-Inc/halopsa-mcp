@@ -43,9 +43,17 @@ pub async fn migrate(db: &PgPool) -> anyhow::Result<()> {
 }
 
 pub fn state(cfg: Config, db: PgPool) -> anyhow::Result<Shared> {
-    let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).user_agent("halopsa-mcp").build()?;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent("halopsa-mcp")
+        .build()?;
     let keys = keys::from_config(&cfg.keys, http.clone())?;
-    Ok(Arc::new(AppState { cfg, db, http, keys }))
+    Ok(Arc::new(AppState {
+        cfg,
+        db,
+        http,
+        keys,
+    }))
 }
 
 /// Row-level security is the organization boundary, and a superuser or a role with BYPASSRLS reads past it. In prod the server
@@ -53,7 +61,9 @@ pub fn state(cfg: Config, db: PgPool) -> anyhow::Result<Shared> {
 pub async fn require_rls_bound_role(db: &PgPool, env: &config::Env) -> anyhow::Result<()> {
     let (role, sup, byp): (String, bool, bool) = sqlx::query_as("select current_user::text, rolsuper, rolbypassrls from pg_roles where rolname = current_user").fetch_one(db).await?;
     if sup || byp {
-        if *env == config::Env::Prod { anyhow::bail!("database role {role} is a superuser or has BYPASSRLS, which reads past the organization boundary; use a role without either"); }
+        if *env == config::Env::Prod {
+            anyhow::bail!("database role {role} is a superuser or has BYPASSRLS, which reads past the organization boundary; use a role without either");
+        }
         tracing::warn!(role, "the database role bypasses row-level security: organization isolation is NOT enforced in this run");
     }
     Ok(())

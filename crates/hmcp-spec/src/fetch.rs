@@ -26,7 +26,12 @@ pub struct FetchPolicy {
 impl FetchPolicy {
     /// https only, nothing private, 40 MB, 30 seconds in all.
     pub fn strict() -> Self {
-        Self { max_bytes: 40 * 1024 * 1024, total_timeout: Duration::from_secs(30), allow_http: false, exempt: Vec::new() }
+        Self {
+            max_bytes: 40 * 1024 * 1024,
+            total_timeout: Duration::from_secs(30),
+            allow_http: false,
+            exempt: Vec::new(),
+        }
     }
 
     pub fn with_limits(mut self, max_bytes: usize, total_timeout: Duration) -> Self {
@@ -38,7 +43,11 @@ impl FetchPolicy {
     /// Plain http allowed, and the given local addresses (and only those) allowed. Tests only.
     #[cfg(any(test, feature = "test-relaxed-fetch"))]
     pub fn relaxed_for_tests(exempt: Vec<SocketAddr>) -> Self {
-        Self { allow_http: true, exempt, ..Self::strict() }
+        Self {
+            allow_http: true,
+            exempt,
+            ..Self::strict()
+        }
     }
 }
 
@@ -52,11 +61,19 @@ pub async fn fetch_with_policy(policy: &FetchPolicy, url: &str) -> Result<Vec<u8
     fetch_inner(policy, url, &system_resolver()).await
 }
 
-type Resolve = Box<dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>> + Send + Sync>;
+type Resolve = Box<
+    dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>>
+        + Send
+        + Sync,
+>;
 
 fn system_resolver() -> Resolve {
     Box::new(|host, port| {
-        Box::pin(async move { Ok(tokio::net::lookup_host((host.as_str(), port)).await?.collect::<Vec<_>>()) })
+        Box::pin(async move {
+            Ok(tokio::net::lookup_host((host.as_str(), port))
+                .await?
+                .collect::<Vec<_>>())
+        })
     })
 }
 
@@ -64,15 +81,26 @@ async fn fetch_inner(policy: &FetchPolicy, url: &str, resolve: &Resolve) -> Resu
     let started = Instant::now();
     match tokio::time::timeout(policy.total_timeout, run(policy, url, resolve, started)).await {
         Ok(r) => r,
-        Err(_) => bail!("spec fetch took longer than {} s", policy.total_timeout.as_secs()),
+        Err(_) => bail!(
+            "spec fetch took longer than {} s",
+            policy.total_timeout.as_secs()
+        ),
     }
 }
 
-async fn run(policy: &FetchPolicy, url: &str, resolve: &Resolve, started: Instant) -> Result<Vec<u8>> {
+async fn run(
+    policy: &FetchPolicy,
+    url: &str,
+    resolve: &Resolve,
+    started: Instant,
+) -> Result<Vec<u8>> {
     let mut current = Url::parse(url).map_err(|_| anyhow!("not a valid URL"))?;
     for hop in 0..=MAX_REDIRECTS {
         let (host, addr) = validate(policy, &current, resolve).await?;
-        let remaining = policy.total_timeout.saturating_sub(started.elapsed()).max(Duration::from_millis(1));
+        let remaining = policy
+            .total_timeout
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_millis(1));
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
@@ -86,10 +114,19 @@ async fn run(policy: &FetchPolicy, url: &str, resolve: &Resolve, started: Instan
         let client = builder.build().context("building the pinned client")?;
         let mut resp = client
             .get(current.clone())
-            .header("accept", "application/json, application/yaml;q=0.9, text/yaml;q=0.9, */*;q=0.5")
+            .header(
+                "accept",
+                "application/json, application/yaml;q=0.9, text/yaml;q=0.9, */*;q=0.5",
+            )
             .send()
             .await
-            .map_err(|e| anyhow!("fetching the spec from {} failed: {}", host_label(&current), short_err(&e)))?;
+            .map_err(|e| {
+                anyhow!(
+                    "fetching the spec from {} failed: {}",
+                    host_label(&current),
+                    short_err(&e)
+                )
+            })?;
         let status = resp.status();
         if status.is_redirection() {
             if hop == MAX_REDIRECTS {
@@ -100,19 +137,32 @@ async fn run(policy: &FetchPolicy, url: &str, resolve: &Resolve, started: Instan
                 .get("location")
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| anyhow!("a redirect with no Location"))?;
-            current = current.join(loc).map_err(|_| anyhow!("a redirect to an invalid URL"))?;
+            current = current
+                .join(loc)
+                .map_err(|_| anyhow!("a redirect to an invalid URL"))?;
             continue;
         }
         if !status.is_success() {
-            bail!("the spec server answered {} for {}", status.as_u16(), host_label(&current));
+            bail!(
+                "the spec server answered {} for {}",
+                status.as_u16(),
+                host_label(&current)
+            );
         }
         if let Some(len) = resp.content_length() {
             if len > policy.max_bytes as u64 {
-                bail!("the spec is {len} bytes, over the {} byte cap", policy.max_bytes);
+                bail!(
+                    "the spec is {len} bytes, over the {} byte cap",
+                    policy.max_bytes
+                );
             }
         }
         let mut out = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|e| anyhow!("reading the spec failed: {}", short_err(&e)))? {
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| anyhow!("reading the spec failed: {}", short_err(&e)))?
+        {
             if out.len() + chunk.len() > policy.max_bytes {
                 bail!("the spec is over the {} byte cap", policy.max_bytes);
             }
@@ -143,7 +193,11 @@ fn short_err(e: &reqwest::Error) -> String {
 }
 
 /// Checks one hop. Returns the host name to pin (None for an IP literal) and the validated address to pin it to.
-async fn validate(policy: &FetchPolicy, u: &Url, resolve: &Resolve) -> Result<(Option<String>, SocketAddr)> {
+async fn validate(
+    policy: &FetchPolicy,
+    u: &Url,
+    resolve: &Resolve,
+) -> Result<(Option<String>, SocketAddr)> {
     match u.scheme() {
         "https" => {}
         "http" if policy.allow_http => {}
@@ -152,15 +206,20 @@ async fn validate(policy: &FetchPolicy, u: &Url, resolve: &Resolve) -> Result<(O
     if !u.username().is_empty() || u.password().is_some() {
         bail!("credentials in a spec URL are not allowed");
     }
-    let port = u.port_or_known_default().ok_or_else(|| anyhow!("no port"))?;
-    let (name, addrs): (Option<String>, Vec<SocketAddr>) = match u.host().ok_or_else(|| anyhow!("the URL has no host"))? {
-        Host::Ipv4(ip) => (None, vec![SocketAddr::new(IpAddr::V4(ip), port)]),
-        Host::Ipv6(ip) => (None, vec![SocketAddr::new(IpAddr::V6(ip), port)]),
-        Host::Domain(d) => {
-            let addrs = resolve(d.to_string(), port).await.map_err(|_| anyhow!("could not resolve {d}"))?;
-            (Some(d.to_string()), addrs)
-        }
-    };
+    let port = u
+        .port_or_known_default()
+        .ok_or_else(|| anyhow!("no port"))?;
+    let (name, addrs): (Option<String>, Vec<SocketAddr>) =
+        match u.host().ok_or_else(|| anyhow!("the URL has no host"))? {
+            Host::Ipv4(ip) => (None, vec![SocketAddr::new(IpAddr::V4(ip), port)]),
+            Host::Ipv6(ip) => (None, vec![SocketAddr::new(IpAddr::V6(ip), port)]),
+            Host::Domain(d) => {
+                let addrs = resolve(d.to_string(), port)
+                    .await
+                    .map_err(|_| anyhow!("could not resolve {d}"))?;
+                (Some(d.to_string()), addrs)
+            }
+        };
     if addrs.is_empty() {
         bail!("{} did not resolve to any address", host_label(u));
     }
@@ -245,13 +304,50 @@ mod tests {
     #[test]
     fn every_blocked_class_is_blocked() {
         let blocked = [
-            "0.0.0.0", "0.1.2.3", "127.0.0.1", "127.255.255.254", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
-            "169.254.169.254", "169.254.0.1", "100.64.0.1", "100.100.100.200", "100.127.255.255", "224.0.0.1", "239.255.255.255",
-            "255.255.255.255", "192.0.0.8", "192.0.2.1", "198.51.100.1", "203.0.113.9", "198.18.0.1", "240.0.0.1",
-            "::", "::1", "ff02::1", "fe80::1", "febf::1", "fec0::1", "fc00::1", "fd00:ec2::254", "fdff::1", "2001:db8::1", "2001::1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "127.0.0.1",
+            "127.255.255.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "169.254.169.254",
+            "169.254.0.1",
+            "100.64.0.1",
+            "100.100.100.200",
+            "100.127.255.255",
+            "224.0.0.1",
+            "239.255.255.255",
+            "255.255.255.255",
+            "192.0.0.8",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.9",
+            "198.18.0.1",
+            "240.0.0.1",
+            "::",
+            "::1",
+            "ff02::1",
+            "fe80::1",
+            "febf::1",
+            "fec0::1",
+            "fc00::1",
+            "fd00:ec2::254",
+            "fdff::1",
+            "2001:db8::1",
+            "2001::1",
             // v4 inside v6
-            "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1", "::7f00:1",
-            "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1", "2002:7f00:1::1", "2002:a9fe:a9fe::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:100.64.0.1",
+            "::7f00:1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::1",
+            "2002:7f00:1::1",
+            "2002:a9fe:a9fe::1",
         ];
         for s in blocked {
             assert!(is_blocked(ip(s)), "{s} must be blocked");
@@ -262,8 +358,20 @@ mod tests {
     fn public_addresses_pass() {
         // The edge cases just outside each blocked range prove the checks are not blanket "block everything".
         let open = [
-            "8.8.8.8", "1.1.1.1", "172.15.255.255", "172.32.0.1", "100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1",
-            "223.255.255.255", "169.253.255.255", "2606:4700:4700::1111", "2a00:1450:4001::1", "::ffff:8.8.8.8", "64:ff9b::808:808",
+            "8.8.8.8",
+            "1.1.1.1",
+            "172.15.255.255",
+            "172.32.0.1",
+            "100.63.255.255",
+            "100.128.0.1",
+            "198.17.255.255",
+            "198.20.0.1",
+            "223.255.255.255",
+            "169.253.255.255",
+            "2606:4700:4700::1111",
+            "2a00:1450:4001::1",
+            "::ffff:8.8.8.8",
+            "64:ff9b::808:808",
             "2002:808:808::1",
         ];
         for s in open {
@@ -281,13 +389,17 @@ mod tests {
     }
 
     /// A raw one-connection-at-a-time HTTP server so a test controls the bytes exactly.
-    async fn serve(handler: impl Fn(&str, SocketAddr) -> Reply + Send + Sync + 'static) -> SocketAddr {
+    async fn serve(
+        handler: impl Fn(&str, SocketAddr) -> Reply + Send + Sync + 'static,
+    ) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let handler = Arc::new(handler);
         tokio::spawn(async move {
             loop {
-                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
                 let handler = handler.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 4096];
@@ -308,7 +420,9 @@ mod tests {
                         }
                         Reply::Big => {
                             // No Content-Length: the cap has to hold on the bytes actually read.
-                            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n").await;
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n")
+                                .await;
                             let chunk = vec![b'x'; 8192];
                             for _ in 0..32 {
                                 if sock.write_all(&chunk).await.is_err() {
@@ -340,7 +454,9 @@ mod tests {
     #[tokio::test]
     async fn fetches_from_an_allowed_local_server() {
         let addr = serve(|_, _| Reply::Spec).await;
-        let body = fetch_inner(&policy_for(addr), &format!("http://{addr}/spec"), &system()).await.unwrap();
+        let body = fetch_inner(&policy_for(addr), &format!("http://{addr}/spec"), &system())
+            .await
+            .unwrap();
         assert_eq!(body, br#"{"openapi":"3.0.0"}"#);
     }
 
@@ -355,22 +471,45 @@ mod tests {
             })
         });
         let url = format!("http://spec.pinned.test:{}/spec", addr.port());
-        let body = fetch_inner(&policy_for(addr), &url, &resolver).await.unwrap();
+        let body = fetch_inner(&policy_for(addr), &url, &resolver)
+            .await
+            .unwrap();
         assert!(!body.is_empty());
     }
 
     #[tokio::test]
     async fn a_name_with_one_internal_address_is_refused() {
         // DNS answering both a public and an internal address must not slip through on the public one.
-        let resolver: Resolve = Box::new(|_, port| Box::pin(async move { Ok(vec![SocketAddr::new(ip("8.8.8.8"), port), SocketAddr::new(ip("10.1.2.3"), port)]) }));
-        let err = fetch_inner(&FetchPolicy::strict(), "https://mixed.example/spec", &resolver).await.unwrap_err();
+        let resolver: Resolve = Box::new(|_, port| {
+            Box::pin(async move {
+                Ok(vec![
+                    SocketAddr::new(ip("8.8.8.8"), port),
+                    SocketAddr::new(ip("10.1.2.3"), port),
+                ])
+            })
+        });
+        let err = fetch_inner(
+            &FetchPolicy::strict(),
+            "https://mixed.example/spec",
+            &resolver,
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{err}");
     }
 
     #[tokio::test]
     async fn a_rebinding_name_is_judged_on_what_it_resolves_to() {
-        let resolver: Resolve = Box::new(|_, port| Box::pin(async move { Ok(vec![SocketAddr::new(ip("169.254.169.254"), port)]) }));
-        let err = fetch_inner(&FetchPolicy::strict(), "https://looks-public.example/spec", &resolver).await.unwrap_err();
+        let resolver: Resolve = Box::new(|_, port| {
+            Box::pin(async move { Ok(vec![SocketAddr::new(ip("169.254.169.254"), port)]) })
+        });
+        let err = fetch_inner(
+            &FetchPolicy::strict(),
+            "https://looks-public.example/spec",
+            &resolver,
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("not allowed"), "{err}");
     }
 
@@ -388,18 +527,30 @@ mod tests {
             "https://0.0.0.0/x",
             "https://localhost/spec",
         ] {
-            let err = fetch_with_policy(&FetchPolicy::strict(), url).await.unwrap_err().to_string();
+            let err = fetch_with_policy(&FetchPolicy::strict(), url)
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("not allowed"), "{url}: {err}");
         }
     }
 
     #[tokio::test]
     async fn plain_http_and_url_credentials_are_refused() {
-        let err = fetch_with_policy(&FetchPolicy::strict(), "http://example.com/spec").await.unwrap_err().to_string();
+        let err = fetch_with_policy(&FetchPolicy::strict(), "http://example.com/spec")
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("only https"), "{err}");
-        let err = fetch_with_policy(&FetchPolicy::strict(), "https://user:pw@example.com/spec").await.unwrap_err().to_string();
+        let err = fetch_with_policy(&FetchPolicy::strict(), "https://user:pw@example.com/spec")
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("credentials"), "{err}");
-        let err = fetch_with_policy(&FetchPolicy::strict(), "file:///etc/passwd").await.unwrap_err().to_string();
+        let err = fetch_with_policy(&FetchPolicy::strict(), "file:///etc/passwd")
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("only https"), "{err}");
     }
 
@@ -413,11 +564,18 @@ mod tests {
         })
         .await;
         for p in ["/meta", "/loop-back"] {
-            let err = fetch_inner(&policy_for(addr), &format!("http://{addr}{p}"), &system()).await.unwrap_err().to_string();
+            let err = fetch_inner(&policy_for(addr), &format!("http://{addr}{p}"), &system())
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("not allowed"), "{p}: {err}");
         }
         // And the same server's plain path still works, so the refusal came from the redirect check.
-        assert!(fetch_inner(&policy_for(addr), &format!("http://{addr}/ok"), &system()).await.is_ok());
+        assert!(
+            fetch_inner(&policy_for(addr), &format!("http://{addr}/ok"), &system())
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -430,7 +588,11 @@ mod tests {
         })
         .await;
         // r0 -> r1 -> r2 -> r3 is three redirects: allowed. r3 is the spec.
-        assert!(fetch_inner(&policy_for(addr), &format!("http://{addr}/r0"), &system()).await.is_ok());
+        assert!(
+            fetch_inner(&policy_for(addr), &format!("http://{addr}/r0"), &system())
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -445,7 +607,10 @@ mod tests {
         })
         .await;
         for p in ["/loop", "/c0"] {
-            let err = fetch_inner(&policy_for(addr), &format!("http://{addr}{p}"), &system()).await.unwrap_err().to_string();
+            let err = fetch_inner(&policy_for(addr), &format!("http://{addr}{p}"), &system())
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("too many redirects"), "{p}: {err}");
         }
     }
@@ -454,11 +619,20 @@ mod tests {
     async fn an_oversized_body_is_cut_off() {
         let addr = serve(|_, _| Reply::Big).await;
         let policy = policy_for(addr).with_limits(100_000, Duration::from_secs(10));
-        let err = fetch_inner(&policy, &format!("http://{addr}/big"), &system()).await.unwrap_err().to_string();
+        let err = fetch_inner(&policy, &format!("http://{addr}/big"), &system())
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("cap"), "{err}");
         // The same server under a roomy cap succeeds, so the cap was what stopped it.
         let roomy = policy_for(addr).with_limits(10_000_000, Duration::from_secs(10));
-        assert_eq!(fetch_inner(&roomy, &format!("http://{addr}/big"), &system()).await.unwrap().len(), 8192 * 32);
+        assert_eq!(
+            fetch_inner(&roomy, &format!("http://{addr}/big"), &system())
+                .await
+                .unwrap()
+                .len(),
+            8192 * 32
+        );
     }
 
     #[tokio::test]
@@ -466,7 +640,10 @@ mod tests {
         let addr = serve(|_, _| Reply::Slow).await;
         let policy = policy_for(addr).with_limits(1000, Duration::from_secs(10));
         let started = Instant::now();
-        let err = fetch_inner(&policy, &format!("http://{addr}/slow"), &system()).await.unwrap_err().to_string();
+        let err = fetch_inner(&policy, &format!("http://{addr}/slow"), &system())
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("cap"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
@@ -476,9 +653,19 @@ mod tests {
         let addr = serve(|_, _| Reply::Slow).await;
         let policy = policy_for(addr).with_limits(1_000_000, Duration::from_millis(600));
         let started = Instant::now();
-        let err = fetch_inner(&policy, &format!("http://{addr}/slow"), &system()).await.unwrap_err().to_string();
-        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
-        assert!(err.contains("longer than") || err.contains("timed out"), "{err}");
+        let err = fetch_inner(&policy, &format!("http://{addr}/slow"), &system())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(
+            err.contains("longer than") || err.contains("timed out"),
+            "{err}"
+        );
     }
 
     /// What an admin is shown names the host and the status or the kind of failure. Never the response body, and never the
@@ -487,25 +674,64 @@ mod tests {
     async fn errors_never_echo_a_body_a_query_or_user_info() {
         let addr = serve(|_, _| Reply::Status(500)).await;
         let url = format!("http://{addr}/spec?token=SECRET-QUERY&api_key=abc123");
-        let err = fetch_inner(&policy_for(addr), &url, &system()).await.unwrap_err();
+        let err = fetch_inner(&policy_for(addr), &url, &system())
+            .await
+            .unwrap_err();
         for text in [format!("{err}"), format!("{err:#}"), format!("{err:?}")] {
             assert!(text.contains("500"), "the status is said: {text}");
-            for leak in ["SECRET-BODY-MARKER", "hunter2", "abc123", "SECRET-QUERY", "token=", "api_key"] { assert!(!text.contains(leak), "{leak} leaked: {text}"); }
+            for leak in [
+                "SECRET-BODY-MARKER",
+                "hunter2",
+                "abc123",
+                "SECRET-QUERY",
+                "token=",
+                "api_key",
+            ] {
+                assert!(!text.contains(leak), "{leak} leaked: {text}");
+            }
         }
         // A connection that fails, a redirect to a bad place and a refused address, each with a secret in the URL.
-        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
-        let redirect = serve(|path, _| if path.starts_with("/r") { Reply::Redirect("http://u:pw-in-url@169.254.169.254/x?token=SECRET-QUERY".into()) } else { Reply::Spec }).await;
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let redirect = serve(|path, _| {
+            if path.starts_with("/r") {
+                Reply::Redirect("http://u:pw-in-url@169.254.169.254/x?token=SECRET-QUERY".into())
+            } else {
+                Reply::Spec
+            }
+        })
+        .await;
         let cases = [
-            (policy_for(closed), format!("http://{closed}/spec?token=SECRET-QUERY")),
-            (policy_for(redirect), format!("http://{redirect}/r?token=SECRET-QUERY")),
-            (FetchPolicy::strict(), "https://10.0.0.5/spec?token=SECRET-QUERY".to_string()),
-            (FetchPolicy::strict(), "https://nobody.invalid/spec?token=SECRET-QUERY".to_string()),
-            (FetchPolicy::strict(), "https://user:pw-in-url@example.com/spec?token=SECRET-QUERY".to_string()),
+            (
+                policy_for(closed),
+                format!("http://{closed}/spec?token=SECRET-QUERY"),
+            ),
+            (
+                policy_for(redirect),
+                format!("http://{redirect}/r?token=SECRET-QUERY"),
+            ),
+            (
+                FetchPolicy::strict(),
+                "https://10.0.0.5/spec?token=SECRET-QUERY".to_string(),
+            ),
+            (
+                FetchPolicy::strict(),
+                "https://nobody.invalid/spec?token=SECRET-QUERY".to_string(),
+            ),
+            (
+                FetchPolicy::strict(),
+                "https://user:pw-in-url@example.com/spec?token=SECRET-QUERY".to_string(),
+            ),
         ];
         for (policy, url) in cases {
             let err = fetch_inner(&policy, &url, &system()).await.unwrap_err();
             for text in [format!("{err}"), format!("{err:#}"), format!("{err:?}")] {
-                for leak in ["SECRET-QUERY", "pw-in-url", "token="] { assert!(!text.contains(leak), "{url}: {leak} leaked: {text}"); }
+                for leak in ["SECRET-QUERY", "pw-in-url", "token="] {
+                    assert!(!text.contains(leak), "{url}: {leak} leaked: {text}");
+                }
             }
         }
     }

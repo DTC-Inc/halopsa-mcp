@@ -25,7 +25,9 @@ fn tokens(text: &str) -> Vec<String> {
         if let Some(&prev) = cur.chars().last().as_ref() {
             let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
             // fooBar -> foo|Bar, and HTTPServer -> HTTP|Server
-            if (prev.is_lowercase() && c.is_uppercase()) || (prev.is_uppercase() && c.is_uppercase() && next_lower) {
+            if (prev.is_lowercase() && c.is_uppercase())
+                || (prev.is_uppercase() && c.is_uppercase() && next_lower)
+            {
                 flush(&mut cur, &mut out);
             }
         }
@@ -58,7 +60,8 @@ pub fn search_operations(ops: &[Operation], query: &str, limit: usize) -> Vec<us
         t.dedup();
         t
     };
-    let by_id = |a: &usize, b: &usize| (&ops[*a].operation_id, *a).cmp(&(&ops[*b].operation_id, *b));
+    let by_id =
+        |a: &usize, b: &usize| (&ops[*a].operation_id, *a).cmp(&(&ops[*b].operation_id, *b));
     if q.is_empty() {
         let mut all: Vec<usize> = (0..ops.len()).collect();
         all.sort_by(by_id);
@@ -110,7 +113,11 @@ pub fn search_operations(ops: &[Operation], query: &str, limit: usize) -> Vec<us
             scored.push((i, score));
         }
     }
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| by_id(&a.0, &b.0)));
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| by_id(&a.0, &b.0))
+    });
     scored.truncate(limit);
     scored.into_iter().map(|(i, _)| i).collect()
 }

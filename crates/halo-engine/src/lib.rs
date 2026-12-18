@@ -28,7 +28,12 @@ pub struct Caller {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Method { Get, Post, Put, Delete }
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
 
 /// One request to the caller's Halo. `path` is under `/api` (for example `/Tickets/123`), never a full URL: the transport decides the
 /// host, so a request can't name another one.
@@ -41,12 +46,25 @@ pub struct HaloRequest {
 }
 
 impl HaloRequest {
-    pub fn get(path: impl Into<String>) -> HaloRequest { HaloRequest { method: Method::Get, path: path.into(), query: vec![], body: None } }
-    pub fn with_query(mut self, k: impl Into<String>, v: impl Into<String>) -> HaloRequest { self.query.push((k.into(), v.into())); self }
+    pub fn get(path: impl Into<String>) -> HaloRequest {
+        HaloRequest {
+            method: Method::Get,
+            path: path.into(),
+            query: vec![],
+            body: None,
+        }
+    }
+    pub fn with_query(mut self, k: impl Into<String>, v: impl Into<String>) -> HaloRequest {
+        self.query.push((k.into(), v.into()));
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct HaloResponse { pub status: u16, pub body: Value }
+pub struct HaloResponse {
+    pub status: u16,
+    pub body: Value,
+}
 
 /// Why a request didn't get an answer. Never carries a token, a URL's query or a response body.
 #[derive(Debug, thiserror::Error)]
@@ -70,7 +88,11 @@ pub trait Clock: Send + Sync {
 }
 
 pub struct SystemClock;
-impl Clock for SystemClock { fn now(&self) -> DateTime<Utc> { Utc::now() } }
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
 
 /// One line of the record. Ids, the operation and the outcome; never ticket text, arguments, results or tokens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

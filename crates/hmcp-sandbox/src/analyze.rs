@@ -14,7 +14,10 @@ use std::sync::{Condvar, Mutex};
 
 /// Why a piece of code was refused: a syntax error, or a use of `dtc` (or of dynamic code) the pass cannot follow.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AnalyzeError { pub message: String, pub line: Option<u32> }
+pub struct AnalyzeError {
+    pub message: String,
+    pub line: Option<u32>,
+}
 
 impl fmt::Display for AnalyzeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -40,12 +43,21 @@ pub const MAX_NESTING: usize = 200;
 /// The analysis runs on its own thread with this much stack. It is address space the kernel hands out as the thread touches it,
 /// so a normal program uses a few pages and only hostile input reaches for more. Sized so `MAX_SOURCE_BYTES` of the worst nesting
 /// still fits with a wide margin.
-const STACK_BYTES: usize = if cfg!(debug_assertions) { 1 << 30 } else { 256 << 20 };
+const STACK_BYTES: usize = if cfg!(debug_assertions) {
+    1 << 30
+} else {
+    256 << 20
+};
 
 /// At most this many analyses at once: each may touch a lot of stack under hostile input.
 const MAX_CONCURRENT: usize = 4;
 
-fn refuse(message: impl Into<String>) -> AnalyzeError { AnalyzeError { message: message.into(), line: None } }
+fn refuse(message: impl Into<String>) -> AnalyzeError {
+    AnalyzeError {
+        message: message.into(),
+        line: None,
+    }
+}
 
 /// A cheap, conservative look at the bracket nesting before the parser sees the code. It skips strings, comments and template text
 /// and guesses at regular expressions, so a determined author can fool it. It is not the guarantee (the stack is), only the
@@ -56,45 +68,91 @@ fn check_nesting(code: &str) -> Result<(), AnalyzeError> {
     // Inside a template literal the text is skipped until `${` (back to code, remembered on the stack) or the closing backtick.
     let mut templates: Vec<usize> = Vec::new(); // the depth at which each open `${` began
     let mut last_significant: u8 = b';';
-    let too_deep = || refuse(format!("the code is nested too deeply (more than {MAX_NESTING} levels of brackets)"));
+    let too_deep = || {
+        refuse(format!(
+            "the code is nested too deeply (more than {MAX_NESTING} levels of brackets)"
+        ))
+    };
     while i < b.len() {
         let c = b[i];
         match c {
             b'\'' | b'"' => {
                 i += 1;
-                while i < b.len() && b[i] != c && b[i] != b'\n' { if b[i] == b'\\' { i += 1; } i += 1; }
+                while i < b.len() && b[i] != c && b[i] != b'\n' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
                 last_significant = b'a';
             }
-            b'`' => { i = skip_template_text(b, i + 1, &mut templates, &mut depth); if depth > MAX_NESTING { return Err(too_deep()); } last_significant = b'a'; continue; }
-            b'/' if b.get(i + 1) == Some(&b'/') => { while i < b.len() && b[i] != b'\n' { i += 1; } continue; }
-            b'/' if b.get(i + 1) == Some(&b'*') => { i += 2; while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') { i += 1; } i += 2; continue; }
+            b'`' => {
+                i = skip_template_text(b, i + 1, &mut templates, &mut depth);
+                if depth > MAX_NESTING {
+                    return Err(too_deep());
+                }
+                last_significant = b'a';
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+                continue;
+            }
             b'/' if !matches!(last_significant, b'a' | b')' | b']' | b'}') => {
                 // A regular expression: to the closing slash on this line, outside any [...] class.
                 i += 1;
                 let mut class = false;
                 while i < b.len() && b[i] != b'\n' && (class || b[i] != b'/') {
-                    match b[i] { b'\\' => i += 1, b'[' => class = true, b']' => class = false, _ => {} }
+                    match b[i] {
+                        b'\\' => i += 1,
+                        b'[' => class = true,
+                        b']' => class = false,
+                        _ => {}
+                    }
                     i += 1;
                 }
                 last_significant = b'a';
             }
-            b'(' | b'[' | b'{' => { depth += 1; if depth > MAX_NESTING { return Err(too_deep()); } last_significant = c; }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_NESTING {
+                    return Err(too_deep());
+                }
+                last_significant = c;
+            }
             b'}' => {
                 if templates.last() == Some(&depth) {
                     // The end of a `${...}` inside a template: back to its text.
                     templates.pop();
                     depth = depth.saturating_sub(1);
                     i = skip_template_text(b, i + 1, &mut templates, &mut depth);
-                    if depth > MAX_NESTING { return Err(too_deep()); }
+                    if depth > MAX_NESTING {
+                        return Err(too_deep());
+                    }
                     last_significant = b'a';
                     continue;
                 }
                 depth = depth.saturating_sub(1);
                 last_significant = c;
             }
-            b')' | b']' => { depth = depth.saturating_sub(1); last_significant = c; }
+            b')' | b']' => {
+                depth = depth.saturating_sub(1);
+                last_significant = c;
+            }
             c if c.is_ascii_whitespace() => {}
-            c if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80 => last_significant = b'a',
+            c if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80 => {
+                last_significant = b'a'
+            }
             c => last_significant = c,
         }
         i += 1;
@@ -104,12 +162,21 @@ fn check_nesting(code: &str) -> Result<(), AnalyzeError> {
 
 /// Skips template text from `i` (just past a backtick or a `}` that closed a `${`) to the next `${` (which opens one level and
 /// returns to code) or the closing backtick. Returns the index to resume scanning code at.
-fn skip_template_text(b: &[u8], mut i: usize, templates: &mut Vec<usize>, depth: &mut usize) -> usize {
+fn skip_template_text(
+    b: &[u8],
+    mut i: usize,
+    templates: &mut Vec<usize>,
+    depth: &mut usize,
+) -> usize {
     while i < b.len() {
         match b[i] {
             b'\\' => i += 2,
             b'`' => return i + 1,
-            b'$' if b.get(i + 1) == Some(&b'{') => { *depth += 1; templates.push(*depth); return i + 2; }
+            b'$' if b.get(i + 1) == Some(&b'{') => {
+                *depth += 1;
+                templates.push(*depth);
+                return i + 2;
+            }
             _ => i += 1,
         }
     }
@@ -122,13 +189,19 @@ struct Slot;
 impl Slot {
     fn take() -> Slot {
         let mut n = RUNNING.0.lock().unwrap_or_else(|p| p.into_inner());
-        while *n >= MAX_CONCURRENT { n = RUNNING.1.wait(n).unwrap_or_else(|p| p.into_inner()); }
+        while *n >= MAX_CONCURRENT {
+            n = RUNNING.1.wait(n).unwrap_or_else(|p| p.into_inner());
+        }
         *n += 1;
         Slot
     }
 }
 impl Drop for Slot {
-    fn drop(&mut self) { let mut n = RUNNING.0.lock().unwrap_or_else(|p| p.into_inner()); *n -= 1; RUNNING.1.notify_one(); }
+    fn drop(&mut self) {
+        let mut n = RUNNING.0.lock().unwrap_or_else(|p| p.into_inner());
+        *n -= 1;
+        RUNNING.1.notify_one();
+    }
 }
 
 /// Returns every `(api, operation)` the code calls through `dtc`, sorted and without duplicates.
@@ -139,12 +212,18 @@ impl Drop for Slot {
 /// `AnalyzeError`. (A stack overflow can't be caught, which is why the stack is sized for the cap rather than trusted to the scan.)
 pub fn analyze(code: &str) -> Result<Vec<(String, String)>, AnalyzeError> {
     if code.len() > MAX_SOURCE_BYTES {
-        return Err(refuse(format!("the code is too large (over {} KiB)", MAX_SOURCE_BYTES / 1024)));
+        return Err(refuse(format!(
+            "the code is too large (over {} KiB)",
+            MAX_SOURCE_BYTES / 1024
+        )));
     }
     check_nesting(code)?;
     let _slot = Slot::take();
     let code = code.to_string();
-    let worker = std::thread::Builder::new().name("hmcp-analyze".into()).stack_size(STACK_BYTES).spawn(move || analyze_here(&code))
+    let worker = std::thread::Builder::new()
+        .name("hmcp-analyze".into())
+        .stack_size(STACK_BYTES)
+        .spawn(move || analyze_here(&code))
         .map_err(|_| refuse("the code couldn't be analyzed right now; try again"))?;
     match worker.join() {
         Ok(r) => r,
@@ -155,19 +234,34 @@ pub fn analyze(code: &str) -> Result<Vec<(String, String)>, AnalyzeError> {
 fn analyze_here(code: &str) -> Result<Vec<(String, String)>, AnalyzeError> {
     let source = format!("{PREFIX}{code}\n}}");
     let allocator = Allocator::default();
-    let options = ParseOptions { preserve_parens: false, ..ParseOptions::default() };
-    let parsed = Parser::new(&allocator, &source, SourceType::script()).with_options(options).parse();
+    let options = ParseOptions {
+        preserve_parens: false,
+        ..ParseOptions::default()
+    };
+    let parsed = Parser::new(&allocator, &source, SourceType::script())
+        .with_options(options)
+        .parse();
     if let Some(first) = parsed.diagnostics.iter().next() {
-        return Err(AnalyzeError { message: format!("syntax error: {}", first.message), line: None });
+        return Err(AnalyzeError {
+            message: format!("syntax error: {}", first.message),
+            line: None,
+        });
     }
     // The wrapper must be the whole program: code that closes the wrapper early and goes on is not a function body.
     let whole = parsed.program.body.len() == 1
         && parsed.program.directives.is_empty()
         && matches!(&parsed.program.body[0], Statement::FunctionDeclaration(f) if f.span.end as usize == source.len());
     if !whole {
-        return Err(AnalyzeError { message: "the code is not a function body".into(), line: None });
+        return Err(AnalyzeError {
+            message: "the code is not a function body".into(),
+            line: None,
+        });
     }
-    let mut finder = Finder { source: &source, uses: BTreeSet::new(), error: None };
+    let mut finder = Finder {
+        source: &source,
+        uses: BTreeSet::new(),
+        error: None,
+    };
     finder.visit_program(&parsed.program);
     match finder.error {
         Some(error) => Err(error),
@@ -183,16 +277,27 @@ struct Finder<'s> {
 
 impl Finder<'_> {
     fn reject(&mut self, offset: u32, message: &str) {
-        if self.error.is_some() { return; }
-        let line = self.source.as_bytes()[..(offset as usize).min(self.source.len())].iter().filter(|b| **b == b'\n').count() as u32 + 1;
-        self.error = Some(AnalyzeError { message: message.to_string(), line: Some(line) });
+        if self.error.is_some() {
+            return;
+        }
+        let line = self.source.as_bytes()[..(offset as usize).min(self.source.len())]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count() as u32
+            + 1;
+        self.error = Some(AnalyzeError {
+            message: message.to_string(),
+            line: Some(line),
+        });
     }
 }
 
 /// The name a member expression reaches: `.name`, or `["name"]` with a string literal. Anything computed is `None`.
 fn member_name<'e, 'a>(expr: &'e Expression<'a>) -> Option<(&'e Expression<'a>, String)> {
     match expr {
-        Expression::StaticMemberExpression(m) => Some((&m.object, m.property.name.as_str().to_string())),
+        Expression::StaticMemberExpression(m) => {
+            Some((&m.object, m.property.name.as_str().to_string()))
+        }
         Expression::ComputedMemberExpression(m) => match &m.expression {
             Expression::StringLiteral(s) => Some((&m.object, s.value.as_str()?.to_string())),
             _ => None,
@@ -216,7 +321,9 @@ impl<'a> Visit<'a> for Finder<'_> {
         if let Some(pair) = dtc_call(&it.callee) {
             self.uses.insert(pair);
             // The callee is accounted for; only the arguments can hide more calls.
-            for argument in &it.arguments { self.visit_argument(argument); }
+            for argument in &it.arguments {
+                self.visit_argument(argument);
+            }
             return;
         }
         walk::walk_call_expression(self, it);
@@ -252,16 +359,40 @@ mod tests {
     #[test]
     fn the_scan_counts_real_nesting_and_skips_text() {
         assert!(check_nesting(&format!("return {}1{};", "[".repeat(200), "]".repeat(200))).is_ok());
-        assert!(check_nesting(&format!("return {}1{};", "[".repeat(201), "]".repeat(201))).is_err());
-        assert!(check_nesting(&format!("return {}1{};", "`${".repeat(150), "}`".repeat(150))).is_ok());
-        assert!(check_nesting(&format!("return {}1{};", "`${".repeat(250), "}`".repeat(250))).is_err());
-        assert!(check_nesting(&format!("return '{}' + /[[[[{}/;", "[".repeat(500), "(".repeat(500))).is_ok());
+        assert!(
+            check_nesting(&format!("return {}1{};", "[".repeat(201), "]".repeat(201))).is_err()
+        );
+        assert!(check_nesting(&format!(
+            "return {}1{};",
+            "`${".repeat(150),
+            "}`".repeat(150)
+        ))
+        .is_ok());
+        assert!(check_nesting(&format!(
+            "return {}1{};",
+            "`${".repeat(250),
+            "}`".repeat(250)
+        ))
+        .is_err());
+        assert!(check_nesting(&format!(
+            "return '{}' + /[[[[{}/;",
+            "[".repeat(500),
+            "(".repeat(500)
+        ))
+        .is_ok());
     }
 
     #[test]
     fn the_scan_can_be_fooled_which_is_why_the_stack_is_the_guarantee() {
         // `return /"/;` reads as division then a string to the closing quote, hiding what is between.
-        let evasive = format!("return /\"/; {}1{}; \"x\";", "[".repeat(5000), "]".repeat(5000));
-        assert!(check_nesting(&evasive).is_ok(), "if the scan got better, the integration test for the stack needs another evasion");
+        let evasive = format!(
+            "return /\"/; {}1{}; \"x\";",
+            "[".repeat(5000),
+            "]".repeat(5000)
+        );
+        assert!(
+            check_nesting(&evasive).is_ok(),
+            "if the scan got better, the integration test for the stack needs another evasion"
+        );
     }
 }

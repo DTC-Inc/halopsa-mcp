@@ -65,23 +65,44 @@ pub enum ParamIn {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SecurityScheme {
-    Oauth2AuthCode { authorize_url: String, token_url: String, scopes: Vec<String> },
-    Oauth2ClientCredentials { token_url: String, scopes: Vec<String> },
-    ApiKey { location: ParamIn, name: String },
+    Oauth2AuthCode {
+        authorize_url: String,
+        token_url: String,
+        scopes: Vec<String>,
+    },
+    Oauth2ClientCredentials {
+        token_url: String,
+        scopes: Vec<String>,
+    },
+    ApiKey {
+        location: ParamIn,
+        name: String,
+    },
     Bearer,
     Basic,
     /// Anything else the spec declares (oauth2 implicit or password flow, an API key in a cookie, OpenID Connect,
     /// mutual TLS, digest). Never per person here: it needs an admin's decision.
-    Other { kind: String },
+    Other {
+        kind: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AuthDetection {
     /// Per-person: the connector becomes per_person_oauth and an admin enters the OAuth client.
-    Oauth2AuthCode { authorize_url: String, token_url: String, scopes: Vec<String>, summary: String },
+    Oauth2AuthCode {
+        authorize_url: String,
+        token_url: String,
+        scopes: Vec<String>,
+        summary: String,
+    },
     /// A shared key or token: the connector is a service-credential exception an admin must approve.
-    ServiceCredential { summary: String },
-    None { summary: String },
+    ServiceCredential {
+        summary: String,
+    },
+    None {
+        summary: String,
+    },
 }
 
 /// Decides how a spec's authentication maps to a connector (per person, service credential, or none).

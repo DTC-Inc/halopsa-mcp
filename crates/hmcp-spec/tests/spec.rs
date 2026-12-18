@@ -2,11 +2,26 @@ use hmcp_spec::*;
 use serde_json::{json, Value};
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
 }
 
 fn op<'a>(p: &'a ParsedSpec, id: &str) -> &'a Operation {
-    p.operations.iter().find(|o| o.operation_id == id).unwrap_or_else(|| panic!("no operation {id}: {:?}", p.operations.iter().map(|o| &o.operation_id).collect::<Vec<_>>()))
+    p.operations
+        .iter()
+        .find(|o| o.operation_id == id)
+        .unwrap_or_else(|| {
+            panic!(
+                "no operation {id}: {:?}",
+                p.operations
+                    .iter()
+                    .map(|o| &o.operation_id)
+                    .collect::<Vec<_>>()
+            )
+        })
 }
 
 fn decl_all(p: &ParsedSpec) -> String {
@@ -19,10 +34,17 @@ fn decl_all(p: &ParsedSpec) -> String {
 #[test]
 fn ticketing_30_parses_to_exact_operations() {
     let p = parse(&fixture("ticketing_30.json")).unwrap();
-    assert_eq!((p.title.as_str(), p.version.as_str()), ("Ticketing", "1.4.0"));
+    assert_eq!(
+        (p.title.as_str(), p.version.as_str()),
+        ("Ticketing", "1.4.0")
+    );
     // Server variables take their defaults.
     assert_eq!(p.servers, vec!["https://acme.example.test/api/v2"]);
-    let ids: Vec<(&str, &str, &str)> = p.operations.iter().map(|o| (o.operation_id.as_str(), o.method.as_str(), o.path.as_str())).collect();
+    let ids: Vec<(&str, &str, &str)> = p
+        .operations
+        .iter()
+        .map(|o| (o.operation_id.as_str(), o.method.as_str(), o.path.as_str()))
+        .collect();
     assert_eq!(
         ids,
         vec![
@@ -46,7 +68,7 @@ fn read_only_follows_the_method_alone() {
     assert!(op(&p, "getTicket").read_only);
     assert!(!op(&p, "createTicket").read_only);
     assert!(!op(&p, "getTicket2").read_only); // DELETE
-    // A POST named "search" is still a write.
+                                              // A POST named "search" is still a write.
     assert!(!op(&p, "searchTickets").read_only);
 }
 
@@ -54,15 +76,39 @@ fn read_only_follows_the_method_alone() {
 fn parameters_merge_override_and_drop_what_cannot_be_called() {
     let p = parse(&fixture("ticketing_30.json")).unwrap();
     let list = op(&p, "listTickets");
-    let seen: Vec<(&str, ParamIn, bool)> = list.params.iter().map(|x| (x.name.as_str(), x.location, x.required)).collect();
+    let seen: Vec<(&str, ParamIn, bool)> = list
+        .params
+        .iter()
+        .map(|x| (x.name.as_str(), x.location, x.required))
+        .collect();
     // Cookie parameter dropped; query sorted by name; header kept (declarations leave it out).
-    assert_eq!(seen, vec![("limit", ParamIn::Query, true), ("status", ParamIn::Query, false), ("X-Trace", ParamIn::Header, false)]);
-    assert_eq!(list.params[1].schema, json!({"type": "string", "enum": ["open", "closed", "on hold"], "description": "Filter by status"}));
+    assert_eq!(
+        seen,
+        vec![
+            ("limit", ParamIn::Query, true),
+            ("status", ParamIn::Query, false),
+            ("X-Trace", ParamIn::Header, false)
+        ]
+    );
+    assert_eq!(
+        list.params[1].schema,
+        json!({"type": "string", "enum": ["open", "closed", "on hold"], "description": "Filter by status"})
+    );
 
     // Path-item parameters (a $ref to components/parameters, and `expand`) reach each operation; the operation's own `expand` replaces the path-level one.
     let get = op(&p, "getTicket");
-    let seen: Vec<(&str, ParamIn, bool)> = get.params.iter().map(|x| (x.name.as_str(), x.location, x.required)).collect();
-    assert_eq!(seen, vec![("id", ParamIn::Path, true), ("expand", ParamIn::Query, true)]);
+    let seen: Vec<(&str, ParamIn, bool)> = get
+        .params
+        .iter()
+        .map(|x| (x.name.as_str(), x.location, x.required))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("id", ParamIn::Path, true),
+            ("expand", ParamIn::Query, true)
+        ]
+    );
     assert_eq!(get.params[1].schema["type"], "boolean");
     let del = op(&p, "getTicket2");
     assert_eq!(del.params[1].schema["type"], "string");
@@ -76,15 +122,23 @@ fn request_body_and_response_schemas() {
     assert!(create.body_required);
     let body = create.body.as_ref().unwrap();
     assert_eq!(body["allOf"].as_array().unwrap().len(), 2);
-    assert_eq!(body["allOf"][1]["properties"]["priority"]["enum"], json!([1, 2, 3]));
+    assert_eq!(
+        body["allOf"][1]["properties"]["priority"]["enum"],
+        json!([1, 2, 3])
+    );
     assert!(!op(&p, "postTicketsByIdNotes").body_required);
 
     // The lowest 2xx with a JSON body wins (200 over 201); a 204 gives no schema; the example is gone.
     let list = op(&p, "listTickets");
     assert_eq!(list.response.as_ref().unwrap()["type"], "array");
-    assert!(!serde_json::to_string(&list.response).unwrap().contains("example"));
+    assert!(!serde_json::to_string(&list.response)
+        .unwrap()
+        .contains("example"));
     assert!(op(&p, "getTicket2").response.is_none());
-    assert_eq!(op(&p, "createTicket").response.as_ref().unwrap()["required"], json!(["id", "status"]));
+    assert_eq!(
+        op(&p, "createTicket").response.as_ref().unwrap()["required"],
+        json!(["id", "status"])
+    );
 }
 
 #[test]
@@ -94,24 +148,41 @@ fn ref_cycles_are_cut_with_a_named_placeholder() {
     // Ticket -> parent -> Ticket is cut at the second Ticket, by name.
     assert_eq!(t["properties"]["parent"], json!({"x-dtc-ref": "Ticket"}));
     // Ticket -> notes -> Note -> ticket -> Ticket is cut too, while the first Note and Ticket expand.
-    assert_eq!(t["properties"]["notes"]["items"]["properties"]["ticket"]["x-dtc-ref"], "Ticket");
-    assert_eq!(t["properties"]["notes"]["items"]["properties"]["text"]["type"], "string");
+    assert_eq!(
+        t["properties"]["notes"]["items"]["properties"]["ticket"]["x-dtc-ref"],
+        "Ticket"
+    );
+    assert_eq!(
+        t["properties"]["notes"]["items"]["properties"]["text"]["type"],
+        "string"
+    );
     // Entering from the other side expands Ticket once, inside Note, and cuts Note.
     let n = op(&p, "getTicketsByIdNotes").response.as_ref().unwrap();
-    assert_eq!(n["items"]["properties"]["ticket"]["properties"]["notes"]["items"]["x-dtc-ref"], "Note");
+    assert_eq!(
+        n["items"]["properties"]["ticket"]["properties"]["notes"]["items"]["x-dtc-ref"],
+        "Note"
+    );
 }
 
 #[test]
 fn remote_refs_are_refused_and_dangling_local_refs_are_placeholders() {
     let remote = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {"/a": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "https://evil.example.test/s.json#/X"}}}}}}}}});
-    let err = parse(remote.to_string().as_bytes()).unwrap_err().to_string();
+    let err = parse(remote.to_string().as_bytes())
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("remote $ref"), "{err}");
     let file = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {"/a": {"get": {"parameters": [{"$ref": "other.yaml#/p"}], "responses": {}}}}});
-    assert!(parse(file.to_string().as_bytes()).unwrap_err().to_string().contains("remote $ref"));
+    assert!(parse(file.to_string().as_bytes())
+        .unwrap_err()
+        .to_string()
+        .contains("remote $ref"));
 
     let dangling = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {"/a": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Missing"}}}}}}}}});
     let p = parse(dangling.to_string().as_bytes()).unwrap();
-    assert_eq!(p.operations[0].response.as_ref().unwrap()["x-dtc-ref"], "Missing");
+    assert_eq!(
+        p.operations[0].response.as_ref().unwrap()["x-dtc-ref"],
+        "Missing"
+    );
 }
 
 #[test]
@@ -139,21 +210,43 @@ fn openapi_31_with_type_arrays_const_and_relative_servers() {
 #[test]
 fn swagger_20_yaml_with_integer_response_keys_and_body_param() {
     let p = parse(&fixture("legacy_20.yaml")).unwrap();
-    assert_eq!((p.title.as_str(), p.version.as_str()), ("Legacy Inventory", "3"));
-    assert_eq!(p.servers, vec!["https://inv.example.test/v3", "http://inv.example.test/v3"]);
+    assert_eq!(
+        (p.title.as_str(), p.version.as_str()),
+        ("Legacy Inventory", "3")
+    );
+    assert_eq!(
+        p.servers,
+        vec!["https://inv.example.test/v3", "http://inv.example.test/v3"]
+    );
     let list = op(&p, "devices_list");
-    let seen: Vec<(&str, bool)> = list.params.iter().map(|x| (x.name.as_str(), x.required)).collect();
+    let seen: Vec<(&str, bool)> = list
+        .params
+        .iter()
+        .map(|x| (x.name.as_str(), x.required))
+        .collect();
     assert_eq!(seen, vec![("kinds", false), ("site", true)]);
-    assert_eq!(list.params[0].schema, json!({"type": "array", "items": {"type": "string", "enum": ["laptop", "phone"]}}));
+    assert_eq!(
+        list.params[0].schema,
+        json!({"type": "array", "items": {"type": "string", "enum": ["laptop", "phone"]}})
+    );
     let post = op(&p, "postDevices");
     assert!(post.body_required);
     assert_eq!(post.body.as_ref().unwrap()["required"], json!(["name"]));
-    assert_eq!(post.body.as_ref().unwrap()["properties"]["owner"]["nullable"], true); // x-nullable
+    assert_eq!(
+        post.body.as_ref().unwrap()["properties"]["owner"]["nullable"],
+        true
+    ); // x-nullable
     assert!(post.params.is_empty()); // formData dropped
-    // "200" beats 201.
-    assert_eq!(post.response.as_ref().unwrap()["properties"]["id"]["type"], "string");
+                                     // "200" beats 201.
+    assert_eq!(
+        post.response.as_ref().unwrap()["properties"]["id"]["type"],
+        "string"
+    );
     // Recursion through definitions is cut.
-    assert_eq!(list.response.as_ref().unwrap()["items"]["properties"]["parts"]["items"]["x-dtc-ref"], "Device");
+    assert_eq!(
+        list.response.as_ref().unwrap()["items"]["properties"]["parts"]["items"]["x-dtc-ref"],
+        "Device"
+    );
 }
 
 #[test]
@@ -170,7 +263,10 @@ fn json_and_yaml_give_the_same_result_and_a_bom_is_fine() {
 
 #[test]
 fn not_a_spec_is_an_error() {
-    assert!(parse(b"{}").unwrap_err().to_string().contains("not an OpenAPI"));
+    assert!(parse(b"{}")
+        .unwrap_err()
+        .to_string()
+        .contains("not an OpenAPI"));
     assert!(parse(b"hello: [").is_err());
     assert!(parse(b"\xff\xfe").is_err());
     assert!(parse(br#"{"swagger":"1.2"}"#).is_err());
@@ -199,13 +295,33 @@ fn operation_ids_are_unique_stable_identifiers() {
         "/": {"get": {}}
     }});
     let p = parse(d.to_string().as_bytes()).unwrap();
-    let ids: Vec<&str> = p.operations.iter().map(|o| o.operation_id.as_str()).collect();
+    let ids: Vec<&str> = p
+        .operations
+        .iter()
+        .map(|o| o.operation_id.as_str())
+        .collect();
     // Methods go get, put, post: "x" (GET) keeps its id, "x2" is the PUT's own, and the POST's duplicate "x" skips x2 to become x3.
-    assert_eq!(ids, vec!["getRoot", "x", "x2", "x3", "op123Start", "deleteBById"]);
-    assert_eq!((p.operations[2].method.as_str(), p.operations[3].method.as_str()), ("PUT", "POST"));
+    assert_eq!(
+        ids,
+        vec!["getRoot", "x", "x2", "x3", "op123Start", "deleteBById"]
+    );
+    assert_eq!(
+        (
+            p.operations[2].method.as_str(),
+            p.operations[3].method.as_str()
+        ),
+        ("PUT", "POST")
+    );
     // Same input, same output.
     let again = parse(d.to_string().as_bytes()).unwrap();
-    assert_eq!(ids, again.operations.iter().map(|o| o.operation_id.as_str()).collect::<Vec<_>>());
+    assert_eq!(
+        ids,
+        again
+            .operations
+            .iter()
+            .map(|o| o.operation_id.as_str())
+            .collect::<Vec<_>>()
+    );
 }
 
 // ---------- auth detection ----------
@@ -216,11 +332,20 @@ fn authorization_code_is_preferred_over_a_key_and_says_so() {
     // `unused` basic is not in any security requirement, so it is not counted.
     assert_eq!(p.security.len(), 3);
     match detect_auth(&p) {
-        AuthDetection::Oauth2AuthCode { authorize_url, token_url, scopes, summary } => {
+        AuthDetection::Oauth2AuthCode {
+            authorize_url,
+            token_url,
+            scopes,
+            summary,
+        } => {
             assert_eq!(authorize_url, "https://auth.example.test/authorize");
             assert_eq!(token_url, "https://auth.example.test/token");
             assert_eq!(scopes, vec!["tickets.read", "tickets.write"]);
-            assert!(summary.contains("preferring the authorization-code flow") && summary.contains("X-Api-Key"), "{summary}");
+            assert!(
+                summary.contains("preferring the authorization-code flow")
+                    && summary.contains("X-Api-Key"),
+                "{summary}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -229,14 +354,28 @@ fn authorization_code_is_preferred_over_a_key_and_says_so() {
 #[test]
 fn swagger_access_code_flow_is_per_person() {
     let p = parse(&fixture("legacy_20.yaml")).unwrap();
-    assert!(matches!(detect_auth(&p), AuthDetection::Oauth2AuthCode { ref scopes, .. } if scopes == &vec!["inventory".to_string()]));
+    assert!(
+        matches!(detect_auth(&p), AuthDetection::Oauth2AuthCode { ref scopes, .. } if scopes == &vec!["inventory".to_string()])
+    );
 }
 
 #[test]
 fn a_key_only_spec_is_a_service_credential() {
     let p = parse(&fixture("keyonly_30.yaml")).unwrap();
-    assert_eq!(p.security, vec![SecurityScheme::ApiKey { location: ParamIn::Header, name: "X-API-Key".into() }]);
-    assert_eq!(detect_auth(&p), AuthDetection::ServiceCredential { summary: "shared credential, needs admin approval: API key in the X-API-Key header".into() });
+    assert_eq!(
+        p.security,
+        vec![SecurityScheme::ApiKey {
+            location: ParamIn::Header,
+            name: "X-API-Key".into()
+        }]
+    );
+    assert_eq!(
+        detect_auth(&p),
+        AuthDetection::ServiceCredential {
+            summary: "shared credential, needs admin approval: API key in the X-API-Key header"
+                .into()
+        }
+    );
 }
 
 fn auth_for(schemes: Value, security: Value) -> AuthDetection {
@@ -246,27 +385,67 @@ fn auth_for(schemes: Value, security: Value) -> AuthDetection {
 
 #[test]
 fn bearer_basic_client_credentials_and_other_are_service_credentials() {
-    let a = auth_for(json!({"b": {"type": "http", "scheme": "bearer"}}), json!([{"b": []}]));
-    assert_eq!(a, AuthDetection::ServiceCredential { summary: "shared credential, needs admin approval: HTTP bearer token".into() });
-    let a = auth_for(json!({"b": {"type": "http", "scheme": "basic"}}), json!([{"b": []}]));
-    assert!(matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("basic")));
-    let a = auth_for(json!({"c": {"type": "oauth2", "flows": {"clientCredentials": {"tokenUrl": "https://t.example.test/token", "scopes": {}}}}}), json!([{"c": []}]));
-    assert!(matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("client credentials") && summary.contains("t.example.test")));
-    let a = auth_for(json!({"p": {"type": "oauth2", "flows": {"password": {"tokenUrl": "https://t.example.test/token", "scopes": {}}}}}), json!([{"p": []}]));
-    assert!(matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("password flow")));
-    let a = auth_for(json!({"k": {"type": "apiKey", "in": "cookie", "name": "s"}}), json!([{"k": []}]));
-    assert!(matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("cookie")));
+    let a = auth_for(
+        json!({"b": {"type": "http", "scheme": "bearer"}}),
+        json!([{"b": []}]),
+    );
+    assert_eq!(
+        a,
+        AuthDetection::ServiceCredential {
+            summary: "shared credential, needs admin approval: HTTP bearer token".into()
+        }
+    );
+    let a = auth_for(
+        json!({"b": {"type": "http", "scheme": "basic"}}),
+        json!([{"b": []}]),
+    );
+    assert!(
+        matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("basic"))
+    );
+    let a = auth_for(
+        json!({"c": {"type": "oauth2", "flows": {"clientCredentials": {"tokenUrl": "https://t.example.test/token", "scopes": {}}}}}),
+        json!([{"c": []}]),
+    );
+    assert!(
+        matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("client credentials") && summary.contains("t.example.test"))
+    );
+    let a = auth_for(
+        json!({"p": {"type": "oauth2", "flows": {"password": {"tokenUrl": "https://t.example.test/token", "scopes": {}}}}}),
+        json!([{"p": []}]),
+    );
+    assert!(
+        matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("password flow"))
+    );
+    let a = auth_for(
+        json!({"k": {"type": "apiKey", "in": "cookie", "name": "s"}}),
+        json!([{"k": []}]),
+    );
+    assert!(
+        matches!(a, AuthDetection::ServiceCredential { ref summary } if summary.contains("cookie"))
+    );
 }
 
 #[test]
 fn no_schemes_or_an_empty_security_requirement_is_none() {
     let d = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {}});
-    assert!(matches!(detect_auth(&parse(d.to_string().as_bytes()).unwrap()), AuthDetection::None { .. }));
+    assert!(matches!(
+        detect_auth(&parse(d.to_string().as_bytes()).unwrap()),
+        AuthDetection::None { .. }
+    ));
     // Declared, but `security: []` says the API is open.
-    assert!(matches!(auth_for(json!({"k": {"type": "apiKey", "in": "header", "name": "K"}}), json!([])), AuthDetection::None { .. }));
+    assert!(matches!(
+        auth_for(
+            json!({"k": {"type": "apiKey", "in": "header", "name": "K"}}),
+            json!([])
+        ),
+        AuthDetection::None { .. }
+    ));
     // Declared and no `security` anywhere: counted as used.
     let d = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {}, "components": {"securitySchemes": {"k": {"type": "apiKey", "in": "header", "name": "K"}}}});
-    assert!(matches!(detect_auth(&parse(d.to_string().as_bytes()).unwrap()), AuthDetection::ServiceCredential { .. }));
+    assert!(matches!(
+        detect_auth(&parse(d.to_string().as_bytes()).unwrap()),
+        AuthDetection::ServiceCredential { .. }
+    ));
 }
 
 #[test]
@@ -276,7 +455,14 @@ fn per_operation_security_counts() {
         "components": {"securitySchemes": {"o": {"type": "oauth2", "flows": {"authorizationCode": {"authorizationUrl": "https://a.example.test/a", "tokenUrl": "https://a.example.test/t", "scopes": {"s1": "", "s2": ""}}}}, "k": {"type": "apiKey", "in": "header", "name": "K"}}}});
     let p = parse(d.to_string().as_bytes()).unwrap();
     // Only the scheme an operation names counts, with only the scope it asks for.
-    assert_eq!(p.security, vec![SecurityScheme::Oauth2AuthCode { authorize_url: "https://a.example.test/a".into(), token_url: "https://a.example.test/t".into(), scopes: vec!["s1".into()] }]);
+    assert_eq!(
+        p.security,
+        vec![SecurityScheme::Oauth2AuthCode {
+            authorize_url: "https://a.example.test/a".into(),
+            token_url: "https://a.example.test/t".into(),
+            scopes: vec!["s1".into()]
+        }]
+    );
 }
 
 // ---------- declarations ----------
@@ -314,16 +500,36 @@ fn declarations_merge_params_and_body_and_mark_required_and_writes() {
     assert!(d.contains("custom?: { [key: string]: string }"));
     assert!(d.contains("parent?: unknown /* Ticket */"));
     // Sorted by operation id.
-    let order: Vec<usize> = ["createTicket(", "getTicket(", "getTicket2(", "getTicketsByIdNotes(", "listTickets(", "postTicketsByIdNotes(", "searchTickets("].iter().map(|n| d.find(n).unwrap()).collect();
+    let order: Vec<usize> = [
+        "createTicket(",
+        "getTicket(",
+        "getTicket2(",
+        "getTicketsByIdNotes(",
+        "listTickets(",
+        "postTicketsByIdNotes(",
+        "searchTickets(",
+    ]
+    .iter()
+    .map(|n| d.find(n).unwrap())
+    .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
 }
 
 #[test]
 fn body_placement_rule_is_shared() {
     let p = parse(&fixture("ticketing_30.json")).unwrap();
-    assert_eq!(body_placement(op(&p, "createTicket")), BodyPlacement::Merged(vec!["due".into(), "priority".into(), "summary".into()]));
-    assert_eq!(body_placement(op(&p, "postTicketsByIdNotes")), BodyPlacement::Nested);
-    assert_eq!(body_placement(op(&p, "searchTickets")), BodyPlacement::Nested);
+    assert_eq!(
+        body_placement(op(&p, "createTicket")),
+        BodyPlacement::Merged(vec!["due".into(), "priority".into(), "summary".into()])
+    );
+    assert_eq!(
+        body_placement(op(&p, "postTicketsByIdNotes")),
+        BodyPlacement::Nested
+    );
+    assert_eq!(
+        body_placement(op(&p, "searchTickets")),
+        BodyPlacement::Nested
+    );
     assert_eq!(body_placement(op(&p, "listTickets")), BodyPlacement::None);
 }
 
@@ -332,13 +538,22 @@ fn declarations_are_deterministic_whatever_the_input_order() {
     let p = parse(&fixture("ticketing_30.json")).unwrap();
     let forward: Vec<&Operation> = p.operations.iter().collect();
     let backward: Vec<&Operation> = p.operations.iter().rev().collect();
-    assert_eq!(declarations("halo", &forward), declarations("halo", &backward));
-    assert_eq!(declarations("halo", &forward), declarations("halo", &forward));
+    assert_eq!(
+        declarations("halo", &forward),
+        declarations("halo", &backward)
+    );
+    assert_eq!(
+        declarations("halo", &forward),
+        declarations("halo", &forward)
+    );
 }
 
 #[test]
 fn types_cover_the_schema_shapes() {
-    let mut o = parse(&fixture("keyonly_30.yaml")).unwrap().operations.remove(0);
+    let mut o = parse(&fixture("keyonly_30.yaml"))
+        .unwrap()
+        .operations
+        .remove(0);
     o.operation_id = "shapes".into();
     o.response = Some(json!({
         "type": "object",
@@ -377,14 +592,22 @@ fn types_cover_the_schema_shapes() {
 
 #[test]
 fn a_union_inside_an_intersection_is_parenthesized() {
-    let mut o = parse(&fixture("keyonly_30.yaml")).unwrap().operations.remove(0);
-    o.response = Some(json!({"allOf": [{"oneOf": [{"type": "string"}, {"type": "number"}]}, {"type": "object", "properties": {"k": {"type": "string"}}}]}));
+    let mut o = parse(&fixture("keyonly_30.yaml"))
+        .unwrap()
+        .operations
+        .remove(0);
+    o.response = Some(
+        json!({"allOf": [{"oneOf": [{"type": "string"}, {"type": "number"}]}, {"type": "object", "properties": {"k": {"type": "string"}}}]}),
+    );
     assert!(declarations("api", &[&o]).contains("Promise<(string | number) & { k?: string }>"));
 }
 
 #[test]
 fn doc_comments_cannot_close_themselves() {
-    let mut o = parse(&fixture("keyonly_30.yaml")).unwrap().operations.remove(0);
+    let mut o = parse(&fixture("keyonly_30.yaml"))
+        .unwrap()
+        .operations
+        .remove(0);
     o.summary = "Ends */ early\nand has a newline".into();
     let d = declarations("api", &[&o]);
     assert!(d.contains("/** Ends * / early and has a newline */"), "{d}");
@@ -417,7 +640,12 @@ fn structurally_valid(ts: &str) -> Result<(), String> {
             }
             c @ ('(' | '[' | '{' | '<') => stack.push(c),
             c @ (')' | ']' | '}' | '>') => {
-                let want = match c { ')' => '(', ']' => '[', '}' => '{', _ => '<' };
+                let want = match c {
+                    ')' => '(',
+                    ']' => '[',
+                    '}' => '{',
+                    _ => '<',
+                };
                 if stack.pop() != Some(want) {
                     return Err(format!("unbalanced {c} at {i}"));
                 }
@@ -426,11 +654,23 @@ fn structurally_valid(ts: &str) -> Result<(), String> {
         }
         i += 1;
     }
-    if stack.is_empty() { Ok(()) } else { Err(format!("unclosed {stack:?}")) }
+    if stack.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("unclosed {stack:?}"))
+    }
 }
 
 fn all_fixture_declarations() -> Vec<(String, String)> {
-    ["ticketing_30.json", "ticketing_31.json", "legacy_20.yaml", "keyonly_30.yaml"].iter().map(|f| (f.to_string(), decl_all(&parse(&fixture(f)).unwrap()))).collect()
+    [
+        "ticketing_30.json",
+        "ticketing_31.json",
+        "legacy_20.yaml",
+        "keyonly_30.yaml",
+    ]
+    .iter()
+    .map(|f| (f.to_string(), decl_all(&parse(&fixture(f)).unwrap())))
+    .collect()
 }
 
 #[test]
@@ -454,15 +694,31 @@ fn declarations_parse_as_typescript_when_a_toolchain_is_present() {
         let file = dir.join(format!("{f}.ts"));
         std::fs::write(&file, format!("{d}\nexport {{}};\n")).unwrap();
         let out = if let Ok(tsc) = std::env::var("DTCMCP_TSC") {
-            let runner = if Command::new("bun").arg("--version").output().is_ok() { "bun" } else { "node" };
-            Command::new(runner).arg(tsc).args(["--noEmit", "--strict", "--target", "es2022"]).arg(&file).output()
+            let runner = if Command::new("bun").arg("--version").output().is_ok() {
+                "bun"
+            } else {
+                "node"
+            };
+            Command::new(runner)
+                .arg(tsc)
+                .args(["--noEmit", "--strict", "--target", "es2022"])
+                .arg(&file)
+                .output()
         } else {
-            Command::new("bun").args(["build", "--no-bundle"]).arg(&file).output()
+            Command::new("bun")
+                .args(["build", "--no-bundle"])
+                .arg(&file)
+                .output()
         };
         match out {
             Ok(o) => {
                 ran = true;
-                assert!(o.status.success(), "{f}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                assert!(
+                    o.status.success(),
+                    "{f}: {}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
             }
             Err(_) => break,
         }
@@ -475,15 +731,35 @@ fn declarations_parse_as_typescript_when_a_toolchain_is_present() {
     if ran {
         let bad = dir.join("bad.ts");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&bad, "declare const dtc: { a: { f(args: { x: }): Promise<; } };\n").unwrap();
+        std::fs::write(
+            &bad,
+            "declare const dtc: { a: { f(args: { x: }): Promise<; } };\n",
+        )
+        .unwrap();
         let out = if let Ok(tsc) = std::env::var("DTCMCP_TSC") {
-            let runner = if Command::new("bun").arg("--version").output().is_ok() { "bun" } else { "node" };
-            Command::new(runner).arg(tsc).args(["--noEmit"]).arg(&bad).output().unwrap()
+            let runner = if Command::new("bun").arg("--version").output().is_ok() {
+                "bun"
+            } else {
+                "node"
+            };
+            Command::new(runner)
+                .arg(tsc)
+                .args(["--noEmit"])
+                .arg(&bad)
+                .output()
+                .unwrap()
         } else {
-            Command::new("bun").args(["build", "--no-bundle"]).arg(&bad).output().unwrap()
+            Command::new("bun")
+                .args(["build", "--no-bundle"])
+                .arg(&bad)
+                .output()
+                .unwrap()
         };
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(!out.status.success(), "the TypeScript checker accepted garbage, so its passes prove nothing");
+        assert!(
+            !out.status.success(),
+            "the TypeScript checker accepted garbage, so its passes prove nothing"
+        );
     }
 }
 
@@ -496,9 +772,17 @@ fn search_fixture() -> Vec<Operation> {
 #[test]
 fn search_ranks_by_id_summary_tags_and_path() {
     let ops = search_fixture();
-    let names = |q: &str, limit: usize| search_operations(&ops, q, limit).into_iter().map(|i| ops[i].operation_id.clone()).collect::<Vec<_>>();
+    let names = |q: &str, limit: usize| {
+        search_operations(&ops, q, limit)
+            .into_iter()
+            .map(|i| ops[i].operation_id.clone())
+            .collect::<Vec<_>>()
+    };
     // "notes" matches the two operations on the notes path, and nothing else.
-    assert_eq!(names("notes", 10), vec!["getTicketsByIdNotes", "postTicketsByIdNotes"]);
+    assert_eq!(
+        names("notes", 10),
+        vec!["getTicketsByIdNotes", "postTicketsByIdNotes"]
+    );
     // A plural folds to the singular; "add a note" finds the one summarized "Add a note" first.
     assert_eq!(names("add a note", 10)[0], "postTicketsByIdNotes");
     assert_eq!(names("create ticket", 3)[0], "createTicket");
@@ -522,13 +806,19 @@ fn search_is_deterministic_and_ties_break_by_operation_id() {
     twin.operation_id = "zzz".into();
     other.operation_id = "aaa".into();
     let both = vec![twin, other];
-    assert_eq!(search_operations(&both, &both[0].summary.clone(), 5), vec![1, 0]);
+    assert_eq!(
+        search_operations(&both, &both[0].summary.clone(), 5),
+        vec![1, 0]
+    );
 }
 
 #[test]
 fn an_empty_query_lists_by_operation_id() {
     let ops = search_fixture();
-    let got: Vec<&str> = search_operations(&ops, "  ", 3).into_iter().map(|i| ops[i].operation_id.as_str()).collect();
+    let got: Vec<&str> = search_operations(&ops, "  ", 3)
+        .into_iter()
+        .map(|i| ops[i].operation_id.as_str())
+        .collect();
     assert_eq!(got, vec!["createTicket", "getTicket", "getTicket2"]);
 }
 
@@ -546,7 +836,10 @@ fn generated_spec(ops: usize, entities: usize) -> String {
         for r in 1..=6 {
             props.insert(format!("rel{r}"), json!({"type": "array", "items": {"$ref": format!("#/components/schemas/E{}", (e * 7 + r * 13) % entities)}}));
         }
-        schemas.insert(format!("E{e}"), json!({"type": "object", "properties": props}));
+        schemas.insert(
+            format!("E{e}"),
+            json!({"type": "object", "properties": props}),
+        );
     }
     let mut paths = serde_json::Map::new();
     for i in 0..ops {
@@ -565,18 +858,44 @@ fn generated_spec(ops: usize, entities: usize) -> String {
 #[test]
 fn a_five_thousand_operation_spec_parses_fast_and_bounded() {
     let raw = generated_spec(2500, 400); // 2500 paths x get+patch = 5000 operations
-    assert!(raw.len() > 1_500_000, "the generated spec should be megabytes, not {}", raw.len());
+    assert!(
+        raw.len() > 1_500_000,
+        "the generated spec should be megabytes, not {}",
+        raw.len()
+    );
     let started = std::time::Instant::now();
     let p = parse(raw.as_bytes()).unwrap();
     let took = started.elapsed();
     assert_eq!(p.operations.len(), 5000);
     // The point of the budget: schema copies per operation stay small however tangled the entities are.
-    let biggest = p.operations.iter().map(|o| o.response.iter().chain(o.body.iter()).map(|v| v.to_string().len()).max().unwrap_or(0)).max().unwrap();
-    assert!(biggest < 120_000, "a single operation's schema is {biggest} bytes");
-    let total: usize = p.operations.iter().map(|o| serde_json::to_string(o).unwrap().len()).sum();
+    let biggest = p
+        .operations
+        .iter()
+        .map(|o| {
+            o.response
+                .iter()
+                .chain(o.body.iter())
+                .map(|v| v.to_string().len())
+                .max()
+                .unwrap_or(0)
+        })
+        .max()
+        .unwrap();
+    assert!(
+        biggest < 120_000,
+        "a single operation's schema is {biggest} bytes"
+    );
+    let total: usize = p
+        .operations
+        .iter()
+        .map(|o| serde_json::to_string(o).unwrap().len())
+        .sum();
     eprintln!("5000 operations from {} bytes in {took:?}; normalized size {total} bytes; biggest schema {biggest} bytes", raw.len());
     assert!(total < 400 * 1024 * 1024);
-    assert!(took < std::time::Duration::from_secs(20), "parse took {took:?}");
+    assert!(
+        took < std::time::Duration::from_secs(20),
+        "parse took {took:?}"
+    );
     // Search and declarations stay quick over the whole thing.
     let started = std::time::Instant::now();
     let hits = search_operations(&p.operations, "get thing 42", 10);
@@ -584,7 +903,11 @@ fn a_five_thousand_operation_spec_parses_fast_and_bounded() {
     let refs: Vec<&Operation> = hits.iter().map(|i| &p.operations[*i]).collect();
     let d = declarations("big", &refs);
     assert!(d.contains("get42("));
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "search+declarations took {:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "search+declarations took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -612,7 +935,10 @@ fn a_long_reference_chain_is_cut_at_the_budget_with_a_name() {
 #[tokio::test]
 async fn the_public_fetch_refuses_a_private_address() {
     let http = reqwest::Client::new();
-    let err = fetch(&http, "https://169.254.169.254/latest/meta-data/").await.unwrap_err().to_string();
+    let err = fetch(&http, "https://169.254.169.254/latest/meta-data/")
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("not allowed"), "{err}");
 }
 
@@ -651,13 +977,18 @@ fn parse_errors_name_the_kind_and_the_place_and_never_the_documents_text() {
             Ok(_) => panic!("{what}: should not parse"),
         };
         for text in [format!("{e}"), format!("{e:#}"), format!("{e:?}")] {
-            assert!(!text.contains(marker), "{what}: the error echoes the document: {text}");
+            assert!(
+                !text.contains(marker),
+                "{what}: the error echoes the document: {text}"
+            );
         }
     }
     // Still useful: the kind and the line.
     let e = parse(b"{\n  \"openapi\": \n").unwrap_err().to_string();
     assert!(e.contains("not valid JSON") && e.contains("line 3"), "{e}");
-    let e = parse(b"openapi: 3.0.0\ninfo: [oops\n").unwrap_err().to_string();
+    let e = parse(b"openapi: 3.0.0\ninfo: [oops\n")
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("not valid YAML") && e.contains("line"), "{e}");
 }
 
@@ -666,28 +997,47 @@ fn parse_errors_name_the_kind_and_the_place_and_never_the_documents_text() {
 fn refused_quickly(doc: &[u8], what: &str) -> String {
     let t = std::time::Instant::now();
     let e = parse(doc).expect_err(what).to_string();
-    assert!(t.elapsed() < std::time::Duration::from_secs(2), "{what}: refusing took {:?}", t.elapsed());
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "{what}: refusing took {:?}",
+        t.elapsed()
+    );
     e
 }
 
 #[test]
 fn a_deeply_nested_yaml_document_is_refused_fast() {
     // 100,000 nested flow sequences took the parser about 13 seconds before the depth check.
-    let flow = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n", "[".repeat(100_000), "]".repeat(100_000));
+    let flow = format!(
+        "openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n",
+        "[".repeat(100_000),
+        "]".repeat(100_000)
+    );
     let e = refused_quickly(flow.as_bytes(), "flow nesting");
     assert!(e.contains("nested") || e.contains("not valid"), "{e}");
     // Shallow enough for the scanner to follow, deep enough for the limit: refused for its depth.
-    let flow = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n", "[".repeat(150), "]".repeat(150));
+    let flow = format!(
+        "openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n",
+        "[".repeat(150),
+        "]".repeat(150)
+    );
     assert!(refused_quickly(flow.as_bytes(), "flow nesting 150").contains("nested"));
     let mut block = String::from("openapi: 3.0.0\ninfo: {title: T, version: '1'}\npaths: {}\nx:\n");
-    for i in 0..3000 { block.push_str(&" ".repeat(i + 1)); block.push_str("a:\n"); }
+    for i in 0..3000 {
+        block.push_str(&" ".repeat(i + 1));
+        block.push_str("a:\n");
+    }
     let e = refused_quickly(block.as_bytes(), "block nesting");
     assert!(e.contains("nested") || e.contains("not valid"), "{e}");
 }
 
 #[test]
 fn a_deeply_nested_json_document_is_refused_fast() {
-    let json = format!("{{\"openapi\":\"3.0.0\",\"x\":{}1{}}}", "[".repeat(100_000), "]".repeat(100_000));
+    let json = format!(
+        "{{\"openapi\":\"3.0.0\",\"x\":{}1{}}}",
+        "[".repeat(100_000),
+        "]".repeat(100_000)
+    );
     let e = refused_quickly(json.as_bytes(), "json nesting");
     assert!(e.contains("nested") || e.contains("not valid"), "{e}");
 }
@@ -695,21 +1045,37 @@ fn a_deeply_nested_json_document_is_refused_fast() {
 #[test]
 fn nesting_just_inside_the_limit_parses() {
     let mut x = json!(1);
-    for _ in 0..(MAX_DEPTH - 6) { x = json!([x]); }
+    for _ in 0..(MAX_DEPTH - 6) {
+        x = json!([x]);
+    }
     let doc = json!({"openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {}, "x-deep": x});
     assert!(parse(doc.to_string().as_bytes()).is_ok());
-    let yaml = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n", "[".repeat(MAX_DEPTH - 6), "]".repeat(MAX_DEPTH - 6));
+    let yaml = format!(
+        "openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}1{}\n",
+        "[".repeat(MAX_DEPTH - 6),
+        "]".repeat(MAX_DEPTH - 6)
+    );
     assert!(parse(yaml.as_bytes()).is_ok());
 }
 
 #[test]
 fn a_document_with_too_many_nodes_is_refused_by_the_limit_given() {
-    let limits = ParseLimits { max_nodes: 1000, ..ParseLimits::default() };
-    let yaml = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx:\n{}", "- a\n".repeat(2000));
-    let e = parse_with_limits(yaml.as_bytes(), &limits).unwrap_err().to_string();
+    let limits = ParseLimits {
+        max_nodes: 1000,
+        ..ParseLimits::default()
+    };
+    let yaml = format!(
+        "openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx:\n{}",
+        "- a\n".repeat(2000)
+    );
+    let e = parse_with_limits(yaml.as_bytes(), &limits)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("nodes"), "{e}");
     let json = format!("{{\"openapi\":\"3.0.0\",\"x\":[{}1]}}", "1,".repeat(2000));
-    let e = parse_with_limits(json.as_bytes(), &limits).unwrap_err().to_string();
+    let e = parse_with_limits(json.as_bytes(), &limits)
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("nodes"), "{e}");
     // The same documents are fine under the default.
     assert!(parse_with_limits(yaml.as_bytes(), &ParseLimits::default()).is_ok());
@@ -732,31 +1098,53 @@ fn alias_doc(scalar_bytes: usize, aliases: usize) -> String {
 fn the_alias_count_and_the_expanded_bytes_each_have_a_limit() {
     // 100 aliases of something small is fine; 101 is not.
     assert!(parse(alias_doc(10, 100).as_bytes()).is_ok());
-    let e = parse(alias_doc(10, 101).as_bytes()).unwrap_err().to_string();
+    let e = parse(alias_doc(10, 101).as_bytes())
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("more than 100 aliases"), "{e}");
     // A few megabytes of expansion is fine; more is not, however few the aliases.
-    assert!(parse(alias_doc(1_000_000, 3).as_bytes()).is_ok(), "3 MB of expansion");
-    let e = parse(alias_doc(1_000_000, 5).as_bytes()).unwrap_err().to_string();
+    assert!(
+        parse(alias_doc(1_000_000, 3).as_bytes()).is_ok(),
+        "3 MB of expansion"
+    );
+    let e = parse(alias_doc(1_000_000, 5).as_bytes())
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("alias") && e.contains("bytes"), "{e}");
     // Collections count by what is inside them, nested aliases included.
     let nested = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx-big: &a \"{}\"\nx-pair: &p [*a, *a, *a]\nx-more: [*p, *p, *p]\n", "a".repeat(1_000_000));
     let e = parse(nested.as_bytes()).unwrap_err().to_string();
     assert!(e.contains("alias") && e.contains("bytes"), "{e}");
     // The limits are the caller's to set.
-    let tight = ParseLimits { max_aliases: 2, ..ParseLimits::default() };
+    let tight = ParseLimits {
+        max_aliases: 2,
+        ..ParseLimits::default()
+    };
     assert!(parse_with_limits(alias_doc(10, 3).as_bytes(), &tight).is_err());
     assert!(parse_with_limits(alias_doc(10, 2).as_bytes(), &tight).is_ok());
 }
 
 #[test]
 fn a_document_over_the_input_limit_is_refused_whichever_format_it_is() {
-    let limits = ParseLimits { max_input_bytes: 1000, ..ParseLimits::default() };
-    let yaml = format!("openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}\n", "a".repeat(2000));
+    let limits = ParseLimits {
+        max_input_bytes: 1000,
+        ..ParseLimits::default()
+    };
+    let yaml = format!(
+        "openapi: 3.0.0\ninfo: {{title: T, version: '1'}}\npaths: {{}}\nx: {}\n",
+        "a".repeat(2000)
+    );
     let json = format!("{{\"openapi\":\"3.0.0\",\"x\":\"{}\"}}", "a".repeat(2000));
     for d in [&yaml, &json] {
-        let e = parse_with_limits(d.as_bytes(), &limits).unwrap_err().to_string();
+        let e = parse_with_limits(d.as_bytes(), &limits)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("bytes"), "{e}");
     }
-    assert_eq!(ParseLimits::default().max_input_bytes, 40 * 1024 * 1024, "as large as the fetch allows, so a real spec isn't refused");
+    assert_eq!(
+        ParseLimits::default().max_input_bytes,
+        40 * 1024 * 1024,
+        "as large as the fetch allows, so a real spec isn't refused"
+    );
     assert!(parse_with_limits(yaml.as_bytes(), &ParseLimits::default()).is_ok());
 }

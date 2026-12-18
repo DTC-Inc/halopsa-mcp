@@ -47,7 +47,8 @@ impl Embedder for LocalEmbedder {
         tokio::task::spawn_blocking({
             let model_ptr = model as *const std::sync::Mutex<fastembed::TextEmbedding> as usize;
             move || {
-                let model_mutex = unsafe { &*(model_ptr as *const std::sync::Mutex<fastembed::TextEmbedding>) };
+                let model_mutex =
+                    unsafe { &*(model_ptr as *const std::sync::Mutex<fastembed::TextEmbedding>) };
                 let mut model = model_mutex.lock().unwrap();
                 model
                     .embed(texts, None)
@@ -105,7 +106,10 @@ impl Embedder for OpenAIEmbedder {
             return Err(format!("OpenAI error: {body}"));
         }
 
-        let data: Value = resp.json().await.map_err(|e| format!("Parse failed: {e}"))?;
+        let data: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Parse failed: {e}"))?;
         let embeddings = data
             .get("data")
             .and_then(|v| v.as_array())
@@ -114,13 +118,11 @@ impl Embedder for OpenAIEmbedder {
         let result: Vec<Vec<f32>> = embeddings
             .iter()
             .filter_map(|item| {
-                item.get("embedding")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_f64().map(|f| f as f32))
-                            .collect()
-                    })
+                item.get("embedding").and_then(|v| v.as_array()).map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .collect()
+                })
             })
             .collect();
 
@@ -180,7 +182,10 @@ impl Embedder for OllamaEmbedder {
                 return Err(format!("Ollama error: {body}"));
             }
 
-            let data: Value = resp.json().await.map_err(|e| format!("Parse failed: {e}"))?;
+            let data: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("Parse failed: {e}"))?;
             let embeddings = data
                 .get("embeddings")
                 .and_then(|v| v.as_array())

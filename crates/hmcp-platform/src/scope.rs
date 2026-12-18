@@ -15,7 +15,10 @@ pub enum Scope {
 
 /// Begins a transaction scoped to `scope`. Both settings are transaction-local (`set_config(..., true)`), so a pooled
 /// connection carries nothing over to its next user.
-pub async fn begin(db: &PgPool, scope: Scope) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+pub async fn begin(
+    db: &PgPool,
+    scope: Scope,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = db.begin().await?;
     set(&mut tx, scope).await?;
     Ok(tx)
@@ -23,7 +26,14 @@ pub async fn begin(db: &PgPool, scope: Scope) -> Result<Transaction<'static, Pos
 
 /// Sets the scope of an already-open transaction (a test uses this to try a second org in the same connection).
 pub async fn set(tx: &mut Transaction<'static, Postgres>, scope: Scope) -> Result<(), sqlx::Error> {
-    let (org, sys) = match scope { Scope::Org(id) => (id.to_string(), ""), Scope::System => (String::new(), "system") };
-    sqlx::query("select set_config('app.org', $1, true), set_config('app.scope', $2, true)").bind(org).bind(sys).execute(&mut **tx).await?;
+    let (org, sys) = match scope {
+        Scope::Org(id) => (id.to_string(), ""),
+        Scope::System => (String::new(), "system"),
+    };
+    sqlx::query("select set_config('app.org', $1, true), set_config('app.scope', $2, true)")
+        .bind(org)
+        .bind(sys)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

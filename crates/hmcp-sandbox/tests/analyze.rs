@@ -12,7 +12,9 @@ fn refused(code: &str) -> String {
     }
 }
 
-fn pair(a: &str, o: &str) -> (String, String) { (a.to_string(), o.to_string()) }
+fn pair(a: &str, o: &str) -> (String, String) {
+    (a.to_string(), o.to_string())
+}
 
 #[test]
 fn finds_every_call_once_sorted() {
@@ -25,7 +27,14 @@ fn finds_every_call_once_sorted() {
         await dtc.halo.listTickets({});
         return open.length;
     "#;
-    assert_eq!(uses(code), vec![pair("halo", "getTicket"), pair("halo", "listTickets"), pair("ninja", "getDevice")]);
+    assert_eq!(
+        uses(code),
+        vec![
+            pair("halo", "getTicket"),
+            pair("halo", "listTickets"),
+            pair("ninja", "getDevice")
+        ]
+    );
 }
 
 #[test]
@@ -52,20 +61,58 @@ fn calls_in_every_position_are_found() {
     "#;
     let mut found = uses(code);
     found.sort();
-    let mut expected: Vec<(String, String)> = [("halo", "a"), ("halo", "b"), ("ninja", "c"), ("ninja", "d"), ("entra", "e"), ("entra", "f"), ("rip", "g"), ("halo", "h"), ("halo", "i"), ("halo", "j"), ("halo", "k"), ("halo", "l"), ("halo", "m"), ("halo", "n"), ("halo", "o"), ("halo", "p"), ("halo", "q")]
-        .iter().map(|(a, o)| pair(a, o)).collect();
+    let mut expected: Vec<(String, String)> = [
+        ("halo", "a"),
+        ("halo", "b"),
+        ("ninja", "c"),
+        ("ninja", "d"),
+        ("entra", "e"),
+        ("entra", "f"),
+        ("rip", "g"),
+        ("halo", "h"),
+        ("halo", "i"),
+        ("halo", "j"),
+        ("halo", "k"),
+        ("halo", "l"),
+        ("halo", "m"),
+        ("halo", "n"),
+        ("halo", "o"),
+        ("halo", "p"),
+        ("halo", "q"),
+    ]
+    .iter()
+    .map(|(a, o)| pair(a, o))
+    .collect();
     expected.sort();
     assert_eq!(found, expected);
 }
 
 #[test]
 fn optional_chaining_and_string_keys_are_followed() {
-    assert_eq!(uses("return await dtc.halo?.list();"), vec![pair("halo", "list")]);
-    assert_eq!(uses("return await dtc?.halo.list();"), vec![pair("halo", "list")]);
-    assert_eq!(uses("return await dtc.halo.list?.();"), vec![pair("halo", "list")]);
-    assert_eq!(uses("return await dtc.halo['list']();"), vec![pair("halo", "list")]);
-    assert_eq!(uses("return await dtc['halo']['list']();"), vec![pair("halo", "list")]);
-    assert_eq!(uses("return await (dtc.halo.list)();"), vec![pair("halo", "list")]);
+    assert_eq!(
+        uses("return await dtc.halo?.list();"),
+        vec![pair("halo", "list")]
+    );
+    assert_eq!(
+        uses("return await dtc?.halo.list();"),
+        vec![pair("halo", "list")]
+    );
+    assert_eq!(
+        uses("return await dtc.halo.list?.();"),
+        vec![pair("halo", "list")]
+    );
+    assert_eq!(
+        uses("return await dtc.halo['list']();"),
+        vec![pair("halo", "list")]
+    );
+    assert_eq!(
+        uses("return await dtc['halo']['list']();"),
+        vec![pair("halo", "list")]
+    );
+    assert_eq!(
+        uses("return await (dtc.halo.list)();"),
+        vec![pair("halo", "list")]
+    );
 }
 
 #[test]
@@ -126,15 +173,24 @@ fn with_and_dynamic_code_are_refused() {
 
 #[test]
 fn a_nested_call_in_arguments_is_still_found() {
-    assert_eq!(uses("return await dtc.halo.get({ id: await dtc.ninja.find() });"), vec![pair("halo", "get"), pair("ninja", "find")]);
+    assert_eq!(
+        uses("return await dtc.halo.get({ id: await dtc.ninja.find() });"),
+        vec![pair("halo", "get"), pair("ninja", "find")]
+    );
     refused("return await dtc.halo.get({ id: dtc });");
     refused("return await dtc.halo.get(dtc.halo);");
 }
 
 #[test]
 fn names_that_only_look_like_dtc_are_fine() {
-    assert_eq!(uses("const dtcs = [1]; const mydtc = { dtc: 1 }; return [dtcs, mydtc.dtc, args.dtc];"), vec![]);
-    assert_eq!(uses("const o = { halo: { list() { return 1; } } }; return o.halo.list();"), vec![]);
+    assert_eq!(
+        uses("const dtcs = [1]; const mydtc = { dtc: 1 }; return [dtcs, mydtc.dtc, args.dtc];"),
+        vec![]
+    );
+    assert_eq!(
+        uses("const o = { halo: { list() { return 1; } } }; return o.halo.list();"),
+        vec![]
+    );
     assert_eq!(uses("return 'dtc.halo.list()';"), vec![]);
     assert_eq!(uses("// dtc.halo.list()\nreturn 1;"), vec![]);
     assert_eq!(uses("return /dtc/.test('dtc');"), vec![]);
@@ -152,7 +208,10 @@ fn syntax_errors_and_bodies_that_escape_the_function_are_refused() {
 
 #[test]
 fn top_level_await_and_return_are_allowed() {
-    assert_eq!(uses("const x = await dtc.halo.one(); if (x) return 1; else return 2;"), vec![pair("halo", "one")]);
+    assert_eq!(
+        uses("const x = await dtc.halo.one(); if (x) return 1; else return 2;"),
+        vec![pair("halo", "one")]
+    );
 }
 
 #[test]
@@ -171,7 +230,12 @@ fn deeply_nested_brackets_are_refused_not_a_stack_overflow() {
     let e = refused(&deep);
     assert!(e.contains("nested"), "{e}");
     // 100,000 levels is also over the size cap: refused either way.
-    assert!(analyze(&format!("return {}1{};", "[".repeat(100_000), "]".repeat(100_000))).is_err());
+    assert!(analyze(&format!(
+        "return {}1{};",
+        "[".repeat(100_000),
+        "]".repeat(100_000)
+    ))
+    .is_err());
     for (open, close) in [("(", ")"), ("{a:", "}"), ("f(", ")"), ("[", "]")] {
         let code = format!("return {}1{};", open.repeat(5_000), close.repeat(5_000));
         assert!(analyze(&code).is_err(), "{open} nesting");
@@ -183,7 +247,14 @@ fn nesting_within_the_limit_still_analyzes() {
     let ok = format!("return {}1{};", "[".repeat(150), "]".repeat(150));
     assert_eq!(uses(&ok), vec![]);
     // Brackets inside strings, comments and template text don't count as nesting.
-    let quoted = format!("return \"{}\" + '{}' + `{}`; /* {} */ // {}", "[".repeat(1000), "(".repeat(1000), "{".repeat(1000), "[".repeat(1000), "[".repeat(1000));
+    let quoted = format!(
+        "return \"{}\" + '{}' + `{}`; /* {} */ // {}",
+        "[".repeat(1000),
+        "(".repeat(1000),
+        "{".repeat(1000),
+        "[".repeat(1000),
+        "[".repeat(1000)
+    );
     assert_eq!(uses(&quoted), vec![]);
 }
 
@@ -206,7 +277,11 @@ fn oversized_source_is_refused_before_parsing() {
 fn a_program_that_fools_the_pre_scan_still_cannot_abort_the_process() {
     // After `return`, the scan reads `/` as division, so it takes the quote inside the real regex literal for a string and skips the
     // 30,000 levels of nesting that follow. The stack, not the scan, is what has to hold: this must come back as an answer.
-    let code = format!("return /\"/; {}1{}; \"x\";", "[".repeat(30_000), "]".repeat(30_000));
+    let code = format!(
+        "return /\"/; {}1{}; \"x\";",
+        "[".repeat(30_000),
+        "]".repeat(30_000)
+    );
     assert!(code.len() < hmcp_sandbox::MAX_SOURCE_BYTES);
     let r = analyze(&code);
     assert!(r.is_ok(), "{r:?}");
@@ -214,6 +289,15 @@ fn a_program_that_fools_the_pre_scan_still_cannot_abort_the_process() {
 
 #[test]
 fn many_analyses_at_once_all_finish() {
-    let hs: Vec<_> = (0..16).map(|i| std::thread::spawn(move || analyze(&format!("return await dtc.halo.op{i}({{}});")))).collect();
-    for (i, h) in hs.into_iter().enumerate() { assert_eq!(h.join().unwrap().unwrap(), vec![pair("halo", &format!("op{i}"))]); }
+    let hs: Vec<_> = (0..16)
+        .map(|i| {
+            std::thread::spawn(move || analyze(&format!("return await dtc.halo.op{i}({{}});")))
+        })
+        .collect();
+    for (i, h) in hs.into_iter().enumerate() {
+        assert_eq!(
+            h.join().unwrap().unwrap(),
+            vec![pair("halo", &format!("op{i}"))]
+        );
+    }
 }

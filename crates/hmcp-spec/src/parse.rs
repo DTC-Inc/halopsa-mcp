@@ -10,7 +10,9 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
-const METHODS: [&str; 8] = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+const METHODS: [&str; 8] = [
+    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+];
 const BODY_BUDGET: usize = 40;
 const RESPONSE_BUDGET: usize = 40;
 const PARAM_BUDGET: usize = 15;
@@ -40,47 +42,90 @@ pub struct ParseLimits {
 }
 
 impl Default for ParseLimits {
-    fn default() -> ParseLimits { ParseLimits { max_depth: MAX_DEPTH, max_nodes: 5_000_000, max_aliases: 100, max_alias_bytes: 4 * 1024 * 1024, max_input_bytes: 40 * 1024 * 1024 } }
+    fn default() -> ParseLimits {
+        ParseLimits {
+            max_depth: MAX_DEPTH,
+            max_nodes: 5_000_000,
+            max_aliases: 100,
+            max_alias_bytes: 4 * 1024 * 1024,
+            max_input_bytes: 40 * 1024 * 1024,
+        }
+    }
 }
 
 /// Marker key on a placeholder schema: the named component that was cut (recursive, over budget, or unresolvable).
 pub(crate) const REF_MARK: &str = "x-dtc-ref";
 
-pub fn parse(raw: &[u8]) -> Result<ParsedSpec> { parse_with_limits(raw, &ParseLimits::default()) }
+pub fn parse(raw: &[u8]) -> Result<ParsedSpec> {
+    parse_with_limits(raw, &ParseLimits::default())
+}
 
 pub fn parse_with_limits(raw: &[u8], limits: &ParseLimits) -> Result<ParsedSpec> {
     let doc = load(raw, limits)?;
     let v2 = match (doc.get("openapi"), doc.get("swagger")) {
         (Some(Value::String(v)), _) if v.starts_with("3.") => false,
         (_, Some(v)) if v.as_str() == Some("2.0") || v.as_f64() == Some(2.0) => true,
-        _ => bail!("not an OpenAPI 3.x or Swagger 2.0 document (no `openapi` or `swagger` version)"),
+        _ => {
+            bail!("not an OpenAPI 3.x or Swagger 2.0 document (no `openapi` or `swagger` version)")
+        }
     };
     let cx = Cx { doc: &doc, v2 };
     let info = doc.get("info");
-    let title = info.and_then(|i| i.get("title")).map(scalar_text).unwrap_or_default();
-    let version = info.and_then(|i| i.get("version")).map(scalar_text).unwrap_or_default();
+    let title = info
+        .and_then(|i| i.get("title"))
+        .map(scalar_text)
+        .unwrap_or_default();
+    let version = info
+        .and_then(|i| i.get("version"))
+        .map(scalar_text)
+        .unwrap_or_default();
     let servers = cx.servers();
     let security = auth::collect(&cx)?;
     let operations = cx.operations()?;
-    Ok(ParsedSpec { title: short(&title, 200), version: short(&version, 100), servers, operations, security })
+    Ok(ParsedSpec {
+        title: short(&title, 200),
+        version: short(&version, 100),
+        servers,
+        operations,
+        security,
+    })
 }
 
 fn load(raw: &[u8], limits: &ParseLimits) -> Result<Value> {
-    if raw.len() > limits.max_input_bytes { bail!("the spec is {} bytes, over the {} byte limit; refused", raw.len(), limits.max_input_bytes); }
+    if raw.len() > limits.max_input_bytes {
+        bail!(
+            "the spec is {} bytes, over the {} byte limit; refused",
+            raw.len(),
+            limits.max_input_bytes
+        );
+    }
     let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     let first = raw.iter().find(|b| !b.is_ascii_whitespace());
     if first == Some(&b'{') {
         guard_json(raw, limits)?;
         serde_json::from_slice(raw).map_err(|e| {
             use serde_json::error::Category;
-            let kind = match e.classify() { Category::Io => "unreadable", Category::Syntax => "syntax error", Category::Data => "unexpected data", Category::Eof => "unexpected end" };
-            anyhow!("the spec is not valid JSON ({kind} at line {}, column {})", e.line(), e.column())
+            let kind = match e.classify() {
+                Category::Io => "unreadable",
+                Category::Syntax => "syntax error",
+                Category::Data => "unexpected data",
+                Category::Eof => "unexpected end",
+            };
+            anyhow!(
+                "the spec is not valid JSON ({kind} at line {}, column {})",
+                e.line(),
+                e.column()
+            )
         })
     } else {
         let text = std::str::from_utf8(raw).map_err(|_| anyhow!("the spec is not valid UTF-8"))?;
         guard_yaml(text, limits)?;
         serde_yaml_ng::from_str(text).map_err(|e| match e.location() {
-            Some(l) => anyhow!("the spec is not valid YAML or JSON (syntax error at line {}, column {})", l.line(), l.column()),
+            Some(l) => anyhow!(
+                "the spec is not valid YAML or JSON (syntax error at line {}, column {})",
+                l.line(),
+                l.column()
+            ),
             None => anyhow!("the spec is not valid YAML or JSON"),
         })
     }
@@ -92,13 +137,35 @@ fn guard_json(raw: &[u8], limits: &ParseLimits) -> Result<()> {
     let (mut depth, mut nodes, mut i) = (0usize, 1u64, 0usize);
     while i < raw.len() {
         match raw[i] {
-            b'"' => { i += 1; while i < raw.len() && raw[i] != b'"' { if raw[i] == b'\\' { i += 1; } i += 1; } }
-            b'[' | b'{' => { depth += 1; nodes += 1; if depth > limits.max_depth { bail!("the spec is nested more than {} levels deep; refused", limits.max_depth); } }
+            b'"' => {
+                i += 1;
+                while i < raw.len() && raw[i] != b'"' {
+                    if raw[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'[' | b'{' => {
+                depth += 1;
+                nodes += 1;
+                if depth > limits.max_depth {
+                    bail!(
+                        "the spec is nested more than {} levels deep; refused",
+                        limits.max_depth
+                    );
+                }
+            }
             b']' | b'}' => depth = depth.saturating_sub(1),
             b',' => nodes += 1,
             _ => {}
         }
-        if nodes > limits.max_nodes { bail!("the spec holds more than {} nodes; refused", limits.max_nodes); }
+        if nodes > limits.max_nodes {
+            bail!(
+                "the spec holds more than {} nodes; refused",
+                limits.max_nodes
+            );
+        }
         i += 1;
     }
     Ok(())
@@ -113,8 +180,18 @@ fn guard_yaml(text: &str, limits: &ParseLimits) -> Result<()> {
     let mut parser = Parser::new_from_str(text);
     /// What a node weighs once aliases are followed: how many nodes, and how many bytes of scalar text (collections a token 16).
     #[derive(Clone, Copy, Default)]
-    struct W { nodes: u64, bytes: u64 }
-    impl W { fn plus(self, o: W) -> W { W { nodes: self.nodes.saturating_add(o.nodes), bytes: self.bytes.saturating_add(o.bytes) } } }
+    struct W {
+        nodes: u64,
+        bytes: u64,
+    }
+    impl W {
+        fn plus(self, o: W) -> W {
+            W {
+                nodes: self.nodes.saturating_add(o.nodes),
+                bytes: self.bytes.saturating_add(o.bytes),
+            }
+        }
+    }
     // (what is in this collection so far, its anchor id)
     let mut frames: Vec<(W, usize)> = Vec::new();
     let mut anchors: HashMap<usize, W> = HashMap::new();
@@ -129,32 +206,70 @@ fn guard_yaml(text: &str, limits: &ParseLimits) -> Result<()> {
     loop {
         let ev = match parser.next_token() {
             Ok((ev, _)) => ev,
-            Err(e) => { let m = e.marker(); bail!("the spec is not valid YAML or JSON (syntax error at line {}, column {})", m.line(), m.col() + 1) }
+            Err(e) => {
+                let m = e.marker();
+                bail!(
+                    "the spec is not valid YAML or JSON (syntax error at line {}, column {})",
+                    m.line(),
+                    m.col() + 1
+                )
+            }
         };
         match ev {
             Event::StreamEnd => break,
             Event::DocumentStart => anchors.clear(),
             Event::Scalar(text, _, anchor, _) => {
-                let w = W { nodes: 1, bytes: text.len() as u64 };
-                if anchor > 0 { anchors.insert(anchor, w); }
+                let w = W {
+                    nodes: 1,
+                    bytes: text.len() as u64,
+                };
+                if anchor > 0 {
+                    anchors.insert(anchor, w);
+                }
                 add(&mut frames, &mut total, w);
             }
             Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
-                frames.push((W { nodes: 1, bytes: 16 }, anchor));
-                if frames.len() > limits.max_depth { bail!("the YAML is nested more than {} levels deep; refused", limits.max_depth); }
+                frames.push((
+                    W {
+                        nodes: 1,
+                        bytes: 16,
+                    },
+                    anchor,
+                ));
+                if frames.len() > limits.max_depth {
+                    bail!(
+                        "the YAML is nested more than {} levels deep; refused",
+                        limits.max_depth
+                    );
+                }
             }
             Event::SequenceEnd | Event::MappingEnd => {
                 if let Some((w, anchor)) = frames.pop() {
-                    if anchor > 0 { anchors.insert(anchor, w); }
+                    if anchor > 0 {
+                        anchors.insert(anchor, w);
+                    }
                     add(&mut frames, &mut total, w);
                 }
             }
             Event::Alias(id) => {
-                let w = anchors.get(&id).copied().unwrap_or(W { nodes: 1, bytes: 0 });
+                let w = anchors
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(W { nodes: 1, bytes: 0 });
                 aliases += 1;
                 alias_bytes = alias_bytes.saturating_add(w.bytes);
-                if aliases > limits.max_aliases { bail!("the YAML uses more than {} aliases; refused", limits.max_aliases); }
-                if alias_bytes > limits.max_alias_bytes { bail!("the YAML's aliases expand to more than {} bytes; refused", limits.max_alias_bytes); }
+                if aliases > limits.max_aliases {
+                    bail!(
+                        "the YAML uses more than {} aliases; refused",
+                        limits.max_aliases
+                    );
+                }
+                if alias_bytes > limits.max_alias_bytes {
+                    bail!(
+                        "the YAML's aliases expand to more than {} bytes; refused",
+                        limits.max_alias_bytes
+                    );
+                }
                 add(&mut frames, &mut total, w);
             }
             _ => {}
@@ -162,7 +277,10 @@ fn guard_yaml(text: &str, limits: &ParseLimits) -> Result<()> {
         // The running total of what is already closed, plus what the open collections hold.
         let open: u64 = frames.iter().fold(0, |a, f| a.saturating_add(f.0.nodes));
         if total.nodes.saturating_add(open) > limits.max_nodes {
-            bail!("the YAML expands to more than {} nodes (aliases included); refused", limits.max_nodes);
+            bail!(
+                "the YAML expands to more than {} nodes (aliases included); refused",
+                limits.max_nodes
+            );
         }
     }
     Ok(())
@@ -246,7 +364,11 @@ impl<'a> Cx<'a> {
         };
         if self.v2 {
             let host = self.doc.get("host").and_then(Value::as_str).unwrap_or("");
-            let base = self.doc.get("basePath").and_then(Value::as_str).unwrap_or("");
+            let base = self
+                .doc
+                .get("basePath")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let base = if base == "/" { "" } else { base };
             if host.is_empty() {
                 push(base.to_string());
@@ -264,7 +386,9 @@ impl<'a> Cx<'a> {
             }
         } else if let Some(arr) = self.doc.get("servers").and_then(Value::as_array) {
             for s in arr {
-                let Some(mut url) = s.get("url").and_then(Value::as_str).map(str::to_string) else { continue };
+                let Some(mut url) = s.get("url").and_then(Value::as_str).map(str::to_string) else {
+                    continue;
+                };
                 if let Some(vars) = s.get("variables").and_then(Value::as_object) {
                     for (name, def) in vars {
                         if let Some(d) = def.get("default").map(scalar_text) {
@@ -279,15 +403,21 @@ impl<'a> Cx<'a> {
     }
 
     fn operations(&self) -> Result<Vec<Operation>> {
-        let Some(paths) = self.doc.get("paths").and_then(Value::as_object) else { return Ok(Vec::new()) };
+        let Some(paths) = self.doc.get("paths").and_then(Value::as_object) else {
+            return Ok(Vec::new());
+        };
         let mut ops: Vec<Operation> = Vec::new();
         for (path, item) in paths {
             if path.starts_with("x-") {
                 continue;
             }
-            let Some(item) = self.deref(item)?.and_then(Value::as_object) else { continue };
+            let Some(item) = self.deref(item)?.and_then(Value::as_object) else {
+                continue;
+            };
             for method in METHODS {
-                let Some(op) = item.get(method).and_then(Value::as_object) else { continue };
+                let Some(op) = item.get(method).and_then(Value::as_object) else {
+                    continue;
+                };
                 ops.push(self.operation(path, method, item, op)?);
             }
         }
@@ -295,24 +425,41 @@ impl<'a> Cx<'a> {
         Ok(ops)
     }
 
-    fn operation(&self, path: &str, method: &str, item: &Map<String, Value>, op: &Map<String, Value>) -> Result<Operation> {
+    fn operation(
+        &self,
+        path: &str,
+        method: &str,
+        item: &Map<String, Value>,
+        op: &Map<String, Value>,
+    ) -> Result<Operation> {
         let m = method.to_ascii_uppercase();
         let description = op.get("description").map(scalar_text).unwrap_or_default();
         let mut summary = op.get("summary").map(scalar_text).unwrap_or_default();
         if summary.trim().is_empty() {
-            summary = description.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+            summary = description
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .to_string();
         }
         let tags = op
             .get("tags")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
 
         // Parameters: path-item first, then the operation's, which replace a path-item parameter with the same name and place.
         let mut params: Vec<Param> = Vec::new();
         let mut body_param: Option<(&Value, bool)> = None;
         for list in [item.get("parameters"), op.get("parameters")] {
-            let Some(arr) = list.and_then(Value::as_array) else { continue };
+            let Some(arr) = list.and_then(Value::as_array) else {
+                continue;
+            };
             for raw in arr {
                 let Some(p) = self.deref(raw)? else { continue };
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("");
@@ -321,7 +468,10 @@ impl<'a> Cx<'a> {
                     "query" => ParamIn::Query,
                     "header" => ParamIn::Header,
                     "body" if self.v2 => {
-                        body_param = Some((p, p.get("required").and_then(Value::as_bool).unwrap_or(false)));
+                        body_param = Some((
+                            p,
+                            p.get("required").and_then(Value::as_bool).unwrap_or(false),
+                        ));
                         continue;
                     }
                     _ => continue, // cookie, formData: not representable as a JSON call
@@ -329,19 +479,31 @@ impl<'a> Cx<'a> {
                 if name.is_empty() {
                     continue;
                 }
-                let required = place == ParamIn::Path || p.get("required").and_then(Value::as_bool).unwrap_or(false);
+                let required = place == ParamIn::Path
+                    || p.get("required").and_then(Value::as_bool).unwrap_or(false);
                 let schema = self.param_schema(p)?;
                 params.retain(|x| !(x.name == name && x.location == place));
-                params.push(Param { name: name.to_string(), location: place, required, schema });
+                params.push(Param {
+                    name: name.to_string(),
+                    location: place,
+                    required,
+                    schema,
+                });
             }
         }
-        params.sort_by(|a, b| (place_rank(a.location), &a.name).cmp(&(place_rank(b.location), &b.name)));
+        params.sort_by(|a, b| {
+            (place_rank(a.location), &a.name).cmp(&(place_rank(b.location), &b.name))
+        });
 
         let (body, body_required) = self.request_body(op, body_param)?;
         let response = self.response(op)?;
 
         Ok(Operation {
-            operation_id: op.get("operationId").and_then(Value::as_str).unwrap_or("").to_string(), // made unique by assign_ids
+            operation_id: op
+                .get("operationId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(), // made unique by assign_ids
             method: m.clone(),
             path: path.to_string(),
             summary: short(&summary, 200),
@@ -372,7 +534,9 @@ impl<'a> Cx<'a> {
             }
         };
         r.finish()?;
-        if let (Some(d), Value::Object(m)) = (p.get("description").and_then(Value::as_str), &mut schema) {
+        if let (Some(d), Value::Object(m)) =
+            (p.get("description").and_then(Value::as_str), &mut schema)
+        {
             if !m.contains_key("description") && !d.trim().is_empty() {
                 m.insert("description".into(), Value::String(short(d, 160)));
             }
@@ -380,14 +544,23 @@ impl<'a> Cx<'a> {
         Ok(schema)
     }
 
-    fn request_body(&self, op: &Map<String, Value>, body_param: Option<(&Value, bool)>) -> Result<(Option<Value>, bool)> {
+    fn request_body(
+        &self,
+        op: &Map<String, Value>,
+        body_param: Option<(&Value, bool)>,
+    ) -> Result<(Option<Value>, bool)> {
         let mut r = Resolver::new(self, BODY_BUDGET);
         let out = if self.v2 {
             body_param.and_then(|(p, req)| p.get("schema").map(|s| (r.schema(s), req)))
         } else {
             match op.get("requestBody") {
                 Some(rb) => match self.deref(rb)? {
-                    Some(rb) => json_media_schema(rb.get("content")).map(|s| (r.schema(s), rb.get("required").and_then(Value::as_bool).unwrap_or(false))),
+                    Some(rb) => json_media_schema(rb.get("content")).map(|s| {
+                        (
+                            r.schema(s),
+                            rb.get("required").and_then(Value::as_bool).unwrap_or(false),
+                        )
+                    }),
                     None => None,
                 },
                 None => None,
@@ -401,20 +574,33 @@ impl<'a> Cx<'a> {
     }
 
     fn response(&self, op: &Map<String, Value>) -> Result<Option<Value>> {
-        let Some(responses) = op.get("responses").and_then(Value::as_object) else { return Ok(None) };
+        let Some(responses) = op.get("responses").and_then(Value::as_object) else {
+            return Ok(None);
+        };
         // The lowest 2xx that carries a JSON body ("2XX" counts as 200).
         let mut codes: Vec<(u32, &String)> = responses
             .keys()
             .filter_map(|k| match k.as_str() {
-                c if c.len() == 3 && c.starts_with('2') && c.bytes().all(|b| b.is_ascii_digit()) => Some((c.parse().ok()?, k)),
+                c if c.len() == 3
+                    && c.starts_with('2')
+                    && c.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    Some((c.parse().ok()?, k))
+                }
                 c if c.eq_ignore_ascii_case("2xx") => Some((200, k)),
                 _ => None,
             })
             .collect();
         codes.sort();
         for (_, key) in codes {
-            let Some(resp) = self.deref(&responses[key])? else { continue };
-            let schema = if self.v2 { resp.get("schema") } else { json_media_schema(resp.get("content")) };
+            let Some(resp) = self.deref(&responses[key])? else {
+                continue;
+            };
+            let schema = if self.v2 {
+                resp.get("schema")
+            } else {
+                json_media_schema(resp.get("content"))
+            };
             if let Some(s) = schema {
                 let mut r = Resolver::new(self, RESPONSE_BUDGET).without_descriptions();
                 let out = r.schema(s);
@@ -437,7 +623,11 @@ fn place_rank(p: ParamIn) -> u8 {
 /// The schema of the JSON media type in an OpenAPI 3 `content` map: `application/json`, else any `*json*` type.
 fn json_media_schema(content: Option<&Value>) -> Option<&Value> {
     let c = content?.as_object()?;
-    let pick = c.get("application/json").or_else(|| c.iter().find(|(k, _)| k.to_ascii_lowercase().contains("json")).map(|(_, v)| v))?;
+    let pick = c.get("application/json").or_else(|| {
+        c.iter()
+            .find(|(k, _)| k.to_ascii_lowercase().contains("json"))
+            .map(|(_, v)| v)
+    })?;
     pick.get("schema")
 }
 
@@ -476,7 +666,14 @@ pub(crate) struct Resolver<'a, 'b> {
 
 impl<'a, 'b> Resolver<'a, 'b> {
     pub fn new(cx: &'b Cx<'a>, budget: usize) -> Self {
-        Self { cx, stack: Vec::new(), budget, depth: 0, keep_desc: true, err: None }
+        Self {
+            cx,
+            stack: Vec::new(),
+            budget,
+            depth: 0,
+            keep_desc: true,
+            err: None,
+        }
     }
 
     pub fn without_descriptions(mut self) -> Self {
@@ -563,7 +760,10 @@ impl<'a, 'b> Resolver<'a, 'b> {
                 }
                 "enum" => {
                     if let Some(a) = val.as_array() {
-                        out.insert(k.clone(), Value::Array(a.iter().take(MAX_ENUM).cloned().collect()));
+                        out.insert(
+                            k.clone(),
+                            Value::Array(a.iter().take(MAX_ENUM).cloned().collect()),
+                        );
                     }
                 }
                 "required" => {
@@ -584,7 +784,14 @@ impl<'a, 'b> Resolver<'a, 'b> {
                     out.insert(k.clone(), self.schema(val));
                 }
                 "additionalProperties" => {
-                    out.insert(k.clone(), if val.is_boolean() { val.clone() } else { self.schema(val) });
+                    out.insert(
+                        k.clone(),
+                        if val.is_boolean() {
+                            val.clone()
+                        } else {
+                            self.schema(val)
+                        },
+                    );
                 }
                 "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
                     if let Some(a) = val.as_array() {
@@ -604,7 +811,8 @@ impl<'a, 'b> Resolver<'a, 'b> {
 
 fn is_ident(s: &str) -> bool {
     let mut ch = s.chars();
-    matches!(ch.next(), Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '$') && ch.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    matches!(ch.next(), Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && ch.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 fn capitalize(s: &str) -> String {
@@ -620,7 +828,10 @@ fn clean_id(raw: &str) -> String {
     if is_ident(raw) {
         return raw.to_string();
     }
-    let parts: Vec<&str> = raw.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = raw
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .collect();
     let mut s = String::new();
     for (i, p) in parts.iter().enumerate() {
         s.push_str(&if i == 0 { p.to_string() } else { capitalize(p) });
@@ -645,7 +856,10 @@ fn derive_id(method: &str, path: &str) -> String {
             None => ("", seg),
         };
         s.push_str(by);
-        for part in inner.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()) {
+        for part in inner
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|p| !p.is_empty())
+        {
             s.push_str(&capitalize(part));
         }
     }
@@ -660,7 +874,11 @@ fn assign_ids(ops: &mut [Operation]) {
         .iter()
         .map(|o| {
             let c = clean_id(&o.operation_id);
-            if c.is_empty() { derive_id(&o.method, &o.path) } else { c }
+            if c.is_empty() {
+                derive_id(&o.method, &o.path)
+            } else {
+                c
+            }
         })
         .collect();
     let reserved: HashSet<&str> = bases.iter().map(String::as_str).collect();

@@ -21,16 +21,37 @@ pub use analyze::{analyze, AnalyzeError, MAX_NESTING, MAX_SOURCE_BYTES};
 pub const MAX_IN_FLIGHT: usize = 8;
 
 #[derive(Clone, Debug)]
-pub struct Limits { pub timeout: Duration, pub memory_bytes: usize, pub max_stack_bytes: usize, pub max_host_calls: u32, pub max_result_bytes: usize, pub max_log_bytes: usize }
+pub struct Limits {
+    pub timeout: Duration,
+    pub memory_bytes: usize,
+    pub max_stack_bytes: usize,
+    pub max_host_calls: u32,
+    pub max_result_bytes: usize,
+    pub max_log_bytes: usize,
+}
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { timeout: Duration::from_secs(30), memory_bytes: 64 << 20, max_stack_bytes: 512 << 10, max_host_calls: 200, max_result_bytes: 1 << 20, max_log_bytes: 64 << 10 }
+        Limits {
+            timeout: Duration::from_secs(30),
+            memory_bytes: 64 << 20,
+            max_stack_bytes: 512 << 10,
+            max_host_calls: 200,
+            max_result_bytes: 1 << 20,
+            max_log_bytes: 64 << 10,
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostErrorKind { NotPermitted, NeedsSignIn, NotConnected, VendorError, RateLimited, Invalid }
+pub enum HostErrorKind {
+    NotPermitted,
+    NeedsSignIn,
+    NotConnected,
+    VendorError,
+    RateLimited,
+    Invalid,
+}
 
 impl HostErrorKind {
     /// The wire name, also the `kind` property of the Error a script sees.
@@ -47,7 +68,10 @@ impl HostErrorKind {
 }
 
 #[derive(Clone, Debug)]
-pub struct HostError { pub kind: HostErrorKind, pub message: String }
+pub struct HostError {
+    pub kind: HostErrorKind,
+    pub message: String,
+}
 
 /// The only way out of the sandbox. The implementation (the connector runtime) re-checks every call.
 #[async_trait]
@@ -56,7 +80,13 @@ pub trait Host: Send + Sync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SandboxError { Timeout, Memory, TooManyCalls, ResultTooLarge, Script(String) }
+pub enum SandboxError {
+    Timeout,
+    Memory,
+    TooManyCalls,
+    ResultTooLarge,
+    Script(String),
+}
 
 impl fmt::Display for SandboxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -74,15 +104,40 @@ impl std::error::Error for SandboxError {}
 
 /// `host_calls` counts the calls the script made, including any the allow-list of [`run_restricted`] refused.
 #[derive(Debug)]
-pub struct Outcome { pub result: Result<Value, SandboxError>, pub logs: Vec<String>, pub host_calls: u32 }
+pub struct Outcome {
+    pub result: Result<Value, SandboxError>,
+    pub logs: Vec<String>,
+    pub host_calls: u32,
+}
 
 /// Runs `code` (the body of an async function, in strict mode) with `args` and `dtc.<api>.<operation>(args)` for each api named.
-pub async fn run(code: &str, args: Value, apis: &[String], limits: Limits, host: Arc<dyn Host>) -> Outcome {
+pub async fn run(
+    code: &str,
+    args: Value,
+    apis: &[String],
+    limits: Limits,
+    host: Arc<dyn Host>,
+) -> Outcome {
     engine::run(code, args, apis, None, limits, host).await
 }
 
 /// Like [`run`], but the bridge itself refuses any `(api, operation)` not in `allowed` with a `not_permitted`
 /// error, before the call reaches the host. Defense in depth for saved programs, whose `uses` list an admin approved.
-pub async fn run_restricted(code: &str, args: Value, apis: &[String], allowed: &BTreeSet<(String, String)>, limits: Limits, host: Arc<dyn Host>) -> Outcome {
-    engine::run(code, args, apis, Some(Arc::new(allowed.clone())), limits, host).await
+pub async fn run_restricted(
+    code: &str,
+    args: Value,
+    apis: &[String],
+    allowed: &BTreeSet<(String, String)>,
+    limits: Limits,
+    host: Arc<dyn Host>,
+) -> Outcome {
+    engine::run(
+        code,
+        args,
+        apis,
+        Some(Arc::new(allowed.clone())),
+        limits,
+        host,
+    )
+    .await
 }

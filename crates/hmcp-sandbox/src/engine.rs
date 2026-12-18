@@ -29,11 +29,23 @@ const ABORT_TIMEOUT: u8 = 1;
 const ABORT_MEMORY: u8 = 2;
 const ABORT_CALLS: u8 = 3;
 
-struct Request { id: u32, api: String, operation: String, args: String }
-struct Response { id: u32, result: Result<String, HostError> }
+struct Request {
+    id: u32,
+    api: String,
+    operation: String,
+    args: String,
+}
+struct Response {
+    id: u32,
+    result: Result<String, HostError>,
+}
 
 #[derive(Default)]
-struct LogBuf { lines: Vec<String>, bytes: usize, full: bool }
+struct LogBuf {
+    lines: Vec<String>,
+    bytes: usize,
+    full: bool,
+}
 
 struct Shared {
     abort: AtomicU8,
@@ -42,7 +54,11 @@ struct Shared {
 }
 
 impl Shared {
-    fn set_abort(&self, reason: u8) { let _ = self.abort.compare_exchange(ABORT_NONE, reason, Ordering::SeqCst, Ordering::SeqCst); }
+    fn set_abort(&self, reason: u8) {
+        let _ = self
+            .abort
+            .compare_exchange(ABORT_NONE, reason, Ordering::SeqCst, Ordering::SeqCst);
+    }
     fn aborted(&self) -> Option<SandboxError> {
         match self.abort.load(Ordering::SeqCst) {
             ABORT_TIMEOUT => Some(SandboxError::Timeout),
@@ -53,13 +69,21 @@ impl Shared {
     }
     fn log(&self, level: &str, text: &str, cap: usize) {
         let mut buf = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        if buf.full { return; }
-        let line = if level == "log" { text.to_string() } else { format!("[{level}] {text}") };
+        if buf.full {
+            return;
+        }
+        let line = if level == "log" {
+            text.to_string()
+        } else {
+            format!("[{level}] {text}")
+        };
         // One byte of room for the newline a reader will add.
         if buf.bytes + line.len() + 1 > cap {
             let room = cap.saturating_sub(buf.bytes + 1);
             let mut end = room.min(line.len());
-            while end > 0 && !line.is_char_boundary(end) { end -= 1; }
+            while end > 0 && !line.is_char_boundary(end) {
+                end -= 1;
+            }
             let mut kept = line[..end].to_string();
             kept.push_str(" [log truncated]");
             buf.bytes = cap;
@@ -87,12 +111,32 @@ struct Job {
     responses: mpsc::Receiver<Response>,
 }
 
-pub(crate) async fn run(code: &str, args: Value, apis: &[String], allowed: Option<Arc<BTreeSet<(String, String)>>>, limits: Limits, host: Arc<dyn Host>) -> Outcome {
-    let shared = Arc::new(Shared { abort: AtomicU8::new(ABORT_NONE), calls: AtomicU32::new(0), logs: Mutex::new(LogBuf::default()) });
-    let fail = |shared: &Shared, error: SandboxError| Outcome { result: Err(error), logs: shared.take_logs(), host_calls: shared.calls.load(Ordering::SeqCst) };
+pub(crate) async fn run(
+    code: &str,
+    args: Value,
+    apis: &[String],
+    allowed: Option<Arc<BTreeSet<(String, String)>>>,
+    limits: Limits,
+    host: Arc<dyn Host>,
+) -> Outcome {
+    let shared = Arc::new(Shared {
+        abort: AtomicU8::new(ABORT_NONE),
+        calls: AtomicU32::new(0),
+        logs: Mutex::new(LogBuf::default()),
+    });
+    let fail = |shared: &Shared, error: SandboxError| Outcome {
+        result: Err(error),
+        logs: shared.take_logs(),
+        host_calls: shared.calls.load(Ordering::SeqCst),
+    };
     let (args_json, apis_json) = match (serde_json::to_string(&args), serde_json::to_string(apis)) {
         (Ok(a), Ok(b)) => (a, b),
-        _ => return fail(&shared, SandboxError::Script("the arguments are not JSON".into())),
+        _ => {
+            return fail(
+                &shared,
+                SandboxError::Script("the arguments are not JSON".into()),
+            )
+        }
     };
     // Zero means "no limit" to the engine, and an enormous timeout overflows the clock: both are clamped into a sane range.
     let limits = Limits {
@@ -107,14 +151,32 @@ pub(crate) async fn run(code: &str, args: Value, apis: &[String], allowed: Optio
     let (done_tx, mut done_rx) = oneshot::channel::<Result<Value, SandboxError>>();
     let max_call_value = (limits.memory_bytes / 4).max(1 << 16);
     let stack = limits.max_stack_bytes + STACK_SLACK;
-    let job = Job { code: code.to_string(), args_json, apis_json, allowed, limits: limits.clone(), deadline, shared: shared.clone(), requests: req_tx, responses: resp_rx };
-    let spawned = std::thread::Builder::new().name("hmcp-sandbox".into()).stack_size(stack).spawn(move || {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker(job)))
-            .unwrap_or_else(|_| Err(SandboxError::Script("the sandbox failed internally".into())));
-        let _ = done_tx.send(outcome);
-    });
+    let job = Job {
+        code: code.to_string(),
+        args_json,
+        apis_json,
+        allowed,
+        limits: limits.clone(),
+        deadline,
+        shared: shared.clone(),
+        requests: req_tx,
+        responses: resp_rx,
+    };
+    let spawned = std::thread::Builder::new()
+        .name("hmcp-sandbox".into())
+        .stack_size(stack)
+        .spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker(job)))
+                .unwrap_or_else(|_| {
+                    Err(SandboxError::Script("the sandbox failed internally".into()))
+                });
+            let _ = done_tx.send(outcome);
+        });
     if spawned.is_err() {
-        return fail(&shared, SandboxError::Script("the sandbox could not start".into()));
+        return fail(
+            &shared,
+            SandboxError::Script("the sandbox could not start".into()),
+        );
     }
 
     let mut set: JoinSet<(u32, Result<Value, HostError>)> = JoinSet::new();
@@ -125,12 +187,17 @@ pub(crate) async fn run(code: &str, args: Value, apis: &[String], allowed: Optio
     tokio::pin!(hard);
     let result = loop {
         while set.len() < MAX_IN_FLIGHT {
-            let Some(request) = queue.pop_front() else { break };
+            let Some(request) = queue.pop_front() else {
+                break;
+            };
             let host = host.clone();
             let id = request.id;
             let handle = set.spawn(async move {
                 let args = serde_json::from_str(&request.args).unwrap_or(Value::Null);
-                (request.id, host.call(&request.api, &request.operation, args).await)
+                (
+                    request.id,
+                    host.call(&request.api, &request.operation, args).await,
+                )
             });
             ids.insert(handle.id(), id);
         }
@@ -161,18 +228,34 @@ pub(crate) async fn run(code: &str, args: Value, apis: &[String], allowed: Optio
     };
     // Dropping the set cancels host calls still in flight.
     drop(set);
-    let result = match shared.aborted() { Some(reason) if result.is_ok() => Err(reason), _ => result };
-    Outcome { result, logs: shared.take_logs(), host_calls: shared.calls.load(Ordering::SeqCst) }
+    let result = match shared.aborted() {
+        Some(reason) if result.is_ok() => Err(reason),
+        _ => result,
+    };
+    Outcome {
+        result,
+        logs: shared.take_logs(),
+        host_calls: shared.calls.load(Ordering::SeqCst),
+    }
 }
 
 fn script_error(ctx: &Ctx<'_>, shared: &Shared, error: rquickjs::Error) -> SandboxError {
-    if let Some(reason) = shared.aborted() { return reason; }
+    if let Some(reason) = shared.aborted() {
+        return reason;
+    }
     match error {
         rquickjs::Error::Allocation => SandboxError::Memory,
         rquickjs::Error::Exception => {
             let thrown = ctx.catch();
-            let message = thrown.as_exception().and_then(|e| e.message()).unwrap_or_else(|| "the script failed".into());
-            if message.contains("out of memory") { SandboxError::Memory } else { SandboxError::Script(message) }
+            let message = thrown
+                .as_exception()
+                .and_then(|e| e.message())
+                .unwrap_or_else(|| "the script failed".into());
+            if message.contains("out of memory") {
+                SandboxError::Memory
+            } else {
+                SandboxError::Script(message)
+            }
         }
         _ => SandboxError::Script("the sandbox failed internally".into()),
     }
@@ -187,8 +270,13 @@ fn worker(job: Job) -> Result<Value, SandboxError> {
     runtime.set_memory_limit(job.limits.memory_bytes);
     let (shared, deadline) = (job.shared.clone(), job.deadline);
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        if shared.abort.load(Ordering::SeqCst) != ABORT_NONE { return true; }
-        if Instant::now() >= deadline { shared.set_abort(ABORT_TIMEOUT); return true; }
+        if shared.abort.load(Ordering::SeqCst) != ABORT_NONE {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            shared.set_abort(ABORT_TIMEOUT);
+            return true;
+        }
         false
     })));
     let result = context.with(|ctx| drive(ctx, &job));
@@ -205,43 +293,86 @@ fn drive(ctx: Ctx<'_>, job: &Job) -> Result<Value, SandboxError> {
     let local: Rc<RefCell<VecDeque<Response>>> = Rc::new(RefCell::new(VecDeque::new()));
 
     let request_fn = {
-        let (shared, requests, allowed, local) = (shared.clone(), job.requests.clone(), job.allowed.clone(), local.clone());
+        let (shared, requests, allowed, local) = (
+            shared.clone(),
+            job.requests.clone(),
+            job.allowed.clone(),
+            local.clone(),
+        );
         let max_calls = job.limits.max_host_calls;
-        Function::new(ctx.clone(), move |id: u32, api: String, operation: String, args: String| -> i32 {
-            if shared.aborted().is_some() { return 1; }
-            let n = shared.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if n > max_calls {
-                shared.calls.store(max_calls, Ordering::SeqCst);
-                shared.set_abort(ABORT_CALLS);
-                return 1;
-            }
-            if let Some(allowed) = &allowed {
-                if !allowed.contains(&(api.clone(), operation.clone())) {
-                    local.borrow_mut().push_back(Response { id, result: Err(HostError { kind: HostErrorKind::NotPermitted, message: format!("{api}.{operation} is not allowed in this program") }) });
-                    return 0;
+        Function::new(
+            ctx.clone(),
+            move |id: u32, api: String, operation: String, args: String| -> i32 {
+                if shared.aborted().is_some() {
+                    return 1;
                 }
-            }
-            if requests.send(Request { id, api, operation, args }).is_err() { return 1; }
-            0
-        })
-    }.map_err(fail)?;
+                let n = shared.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if n > max_calls {
+                    shared.calls.store(max_calls, Ordering::SeqCst);
+                    shared.set_abort(ABORT_CALLS);
+                    return 1;
+                }
+                if let Some(allowed) = &allowed {
+                    if !allowed.contains(&(api.clone(), operation.clone())) {
+                        local.borrow_mut().push_back(Response {
+                            id,
+                            result: Err(HostError {
+                                kind: HostErrorKind::NotPermitted,
+                                message: format!(
+                                    "{api}.{operation} is not allowed in this program"
+                                ),
+                            }),
+                        });
+                        return 0;
+                    }
+                }
+                if requests
+                    .send(Request {
+                        id,
+                        api,
+                        operation,
+                        args,
+                    })
+                    .is_err()
+                {
+                    return 1;
+                }
+                0
+            },
+        )
+    }
+    .map_err(fail)?;
     let log_fn = {
         let (shared, cap) = (shared.clone(), job.limits.max_log_bytes);
-        Function::new(ctx.clone(), move |level: String, text: String| { shared.log(&level, &text, cap); })
-    }.map_err(fail)?;
+        Function::new(ctx.clone(), move |level: String, text: String| {
+            shared.log(&level, &text, cap);
+        })
+    }
+    .map_err(fail)?;
 
     let setup: Function = ctx.eval(BRIDGE).map_err(fail)?;
-    let bridge: Object = setup.call((request_fn, log_fn, job.apis_json.clone(), job.args_json.clone())).map_err(fail)?;
+    let bridge: Object = setup
+        .call((
+            request_fn,
+            log_fn,
+            job.apis_json.clone(),
+            job.args_json.clone(),
+        ))
+        .map_err(fail)?;
     let start: Function = bridge.get("start").map_err(fail)?;
     let settle: Function = bridge.get("settle").map_err(fail)?;
     let status: Function = bridge.get("status").map_err(fail)?;
     let payload: Function = bridge.get("payload").map_err(fail)?;
 
     let started = start.call::<_, ()>((job.code.clone(),));
-    if let Err(e) = started { return Err(fail(e)); }
+    if let Err(e) = started {
+        return Err(fail(e));
+    }
 
     let check_deadline = || {
-        if Instant::now() >= job.deadline { shared.set_abort(ABORT_TIMEOUT); }
+        if Instant::now() >= job.deadline {
+            shared.set_abort(ABORT_TIMEOUT);
+        }
         shared.aborted()
     };
     loop {
@@ -250,21 +381,34 @@ fn drive(ctx: Ctx<'_>, job: &Job) -> Result<Value, SandboxError> {
         while ctx.execute_pending_job() {
             ran = ran.wrapping_add(1);
             if ran.is_multiple_of(256) {
-                if let Some(reason) = check_deadline() { return Err(reason); }
+                if let Some(reason) = check_deadline() {
+                    return Err(reason);
+                }
             }
-            if let Some(reason) = shared.aborted() { return Err(reason); }
+            if let Some(reason) = shared.aborted() {
+                return Err(reason);
+            }
         }
-        if let Some(reason) = check_deadline() { return Err(reason); }
+        if let Some(reason) = check_deadline() {
+            return Err(reason);
+        }
 
         match status.call::<_, i32>(()).map_err(fail)? {
             1 => {
                 let text: String = payload.call(()).map_err(fail)?;
-                if text.len() > job.limits.max_result_bytes { return Err(SandboxError::ResultTooLarge); }
-                return serde_json::from_str(&text).map_err(|_| SandboxError::Script("the result is nested too deeply".into()));
+                if text.len() > job.limits.max_result_bytes {
+                    return Err(SandboxError::ResultTooLarge);
+                }
+                return serde_json::from_str(&text)
+                    .map_err(|_| SandboxError::Script("the result is nested too deeply".into()));
             }
             2 => {
                 let text: String = payload.call(()).map_err(fail)?;
-                return Err(if text.contains("out of memory") { SandboxError::Memory } else { SandboxError::Script(text) });
+                return Err(if text.contains("out of memory") {
+                    SandboxError::Memory
+                } else {
+                    SandboxError::Script(text)
+                });
             }
             _ => {}
         }
@@ -274,11 +418,19 @@ fn drive(ctx: Ctx<'_>, job: &Job) -> Result<Value, SandboxError> {
             Some(response) => response,
             None => {
                 let remaining = job.deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() { shared.set_abort(ABORT_TIMEOUT); return Err(SandboxError::Timeout); }
+                if remaining.is_zero() {
+                    shared.set_abort(ABORT_TIMEOUT);
+                    return Err(SandboxError::Timeout);
+                }
                 match job.responses.recv_timeout(remaining) {
                     Ok(response) => response,
-                    Err(mpsc::RecvTimeoutError::Timeout) => { shared.set_abort(ABORT_TIMEOUT); return Err(SandboxError::Timeout); }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return Err(SandboxError::Script("the sandbox failed internally".into())),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        shared.set_abort(ABORT_TIMEOUT);
+                        return Err(SandboxError::Timeout);
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(SandboxError::Script("the sandbox failed internally".into()))
+                    }
                 }
             }
         };
@@ -286,6 +438,8 @@ fn drive(ctx: Ctx<'_>, job: &Job) -> Result<Value, SandboxError> {
             Ok(text) => (true, text, String::new()),
             Err(e) => (false, e.message, e.kind.as_str().to_string()),
         };
-        settle.call::<_, ()>((next.id, ok, text, kind)).map_err(fail)?;
+        settle
+            .call::<_, ()>((next.id, ok, text, kind))
+            .map_err(fail)?;
     }
 }

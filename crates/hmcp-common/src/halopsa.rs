@@ -65,7 +65,8 @@ impl HaloPSAClient {
 
     /// Validate the token by making a cheap API call.
     pub async fn validate(&self) -> Result<(), String> {
-        self.get_raw("/api/Status", &[("count", "1".into())]).await?;
+        self.get_raw("/api/Status", &[("count", "1".into())])
+            .await?;
         Ok(())
     }
 
@@ -106,14 +107,14 @@ impl HaloPSAClient {
             params.push(("open_only", "true".into()));
         }
 
-        let value = self
-            .get_raw("/api/Tickets", &params)
-            .await?;
+        let value = self.get_raw("/api/Tickets", &params).await?;
 
-        let record_count = value.get("record_count")
+        let record_count = value
+            .get("record_count")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        let records = value.get("records")
+        let records = value
+            .get("records")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
@@ -154,7 +155,11 @@ impl HaloPSAClient {
     // --- Actions ---
 
     /// List actions on a ticket.
-    pub async fn list_actions(&self, ticket_id: i64, include_private: bool) -> Result<Vec<Value>, String> {
+    pub async fn list_actions(
+        &self,
+        ticket_id: i64,
+        include_private: bool,
+    ) -> Result<Vec<Value>, String> {
         let params: Vec<(&str, String)> = vec![
             ("ticket_id", ticket_id.to_string()),
             ("excludeprivate", (!include_private).to_string()),
@@ -202,14 +207,19 @@ impl HaloPSAClient {
 
     /// Get ticket type by ID (includes workflow definition if present).
     pub async fn get_ticket_type(&self, type_id: i64) -> Result<Value, String> {
-        self.get_no_params(&format!("/api/TicketType/{type_id}")).await
+        self.get_no_params(&format!("/api/TicketType/{type_id}"))
+            .await
     }
 
     /// Get available workflow actions for a ticket's current step.
     /// Filters to actions available to agents (agentaction >= 1).
-    pub async fn get_available_actions(&self, ticket_id: i64) -> Result<Vec<WorkflowAction>, String> {
+    pub async fn get_available_actions(
+        &self,
+        ticket_id: i64,
+    ) -> Result<Vec<WorkflowAction>, String> {
         let ticket = self.get_ticket(ticket_id).await?;
-        let type_id = ticket.get("tickettype_id")
+        let type_id = ticket
+            .get("tickettype_id")
             .and_then(|v| v.as_i64())
             .ok_or("Ticket has no tickettype_id")?;
         let current_step = ticket.get("workflow_step").and_then(|v| v.as_i64());
@@ -262,7 +272,8 @@ impl HaloPSAClient {
 
     /// Get a client by ID.
     pub async fn get_client(&self, client_id: i64) -> Result<Value, String> {
-        self.get_no_params(&format!("/api/Client/{client_id}")).await
+        self.get_no_params(&format!("/api/Client/{client_id}"))
+            .await
     }
 
     /// List ticket types.
@@ -282,28 +293,35 @@ impl HaloPSAClient {
     }
 
     /// Search tickets by keyword.
-    pub async fn search_tickets(&self, query: &str, page_size: i64) -> Result<(Vec<Value>, i64), String> {
-        self.list_tickets(1, page_size, &TicketFilter {
-            search: Some(query.to_string()),
-            ..Default::default()
-        }).await
+    pub async fn search_tickets(
+        &self,
+        query: &str,
+        page_size: i64,
+    ) -> Result<(Vec<Value>, i64), String> {
+        self.list_tickets(
+            1,
+            page_size,
+            &TicketFilter {
+                search: Some(query.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     // --- Assets ---
 
     /// List assets associated with a ticket.
     pub async fn get_ticket_assets(&self, ticket_id: i64) -> Result<Vec<Value>, String> {
-        let value = self.get_raw("/api/Asset", &[("ticket_id", ticket_id.to_string())]).await?;
+        let value = self
+            .get_raw("/api/Asset", &[("ticket_id", ticket_id.to_string())])
+            .await?;
         Ok(parse_halo_list(value))
     }
 
     // --- Internal HTTP methods ---
 
-    async fn get_raw(
-        &self,
-        path: &str,
-        params: &[(&str, String)],
-    ) -> Result<Value, String> {
+    async fn get_raw(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
         self.rate_limit.lock().await.check()?;
 
         let url = format!("{}{}", self.base_url, path);
@@ -329,7 +347,11 @@ impl HaloPSAClient {
             .map_err(|e| format!("Failed to read response: {e}"))?;
 
         if !status.is_success() {
-            let preview = if body.len() > 500 { &body[..500] } else { &body };
+            let preview = if body.len() > 500 {
+                &body[..500]
+            } else {
+                &body
+            };
             return Err(format!("HaloPSA API error {status}: {preview}"));
         }
 
@@ -371,7 +393,6 @@ impl HaloPSAClient {
 
         serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse JSON: {e}"))
     }
-
 }
 
 /// Filters for listing tickets.
@@ -491,6 +512,10 @@ impl ServiceTokenManager {
     /// Create a HaloPSAClient using the service account token.
     pub async fn client(&self) -> Result<HaloPSAClient, String> {
         let token = self.get_token().await?;
-        Ok(HaloPSAClient::new(&self.halo_url, &token, self.http.clone()))
+        Ok(HaloPSAClient::new(
+            &self.halo_url,
+            &token,
+            self.http.clone(),
+        ))
     }
 }
