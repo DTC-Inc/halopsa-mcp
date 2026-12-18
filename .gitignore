@@ -6,3 +6,6 @@
 *.db-shm
 *.db.migrated
 .claude/
+secrets.json
+*.secrets.json
+.halo-dev-secrets.json

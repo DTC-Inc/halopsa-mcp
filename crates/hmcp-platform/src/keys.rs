@@ -76,7 +76,13 @@ impl LocalKeys {
     /// Keeps the secrets in a file (mode 0600, written whole through a temporary file and renamed), loading what is there. For one
     /// developer's machine, so that `org add` and `serve` run as two processes see the same client secrets.
     pub fn with_secrets_file(mut self, path: &str) -> Result<LocalKeys> {
+        use std::os::unix::fs::PermissionsExt;
         let path = std::path::PathBuf::from(path);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.permissions().mode() & 0o077 != 0 {
+                bail!("the local secrets file is readable by others; run chmod 600 on it, or delete it");
+            }
+        }
         if let Ok(text) = std::fs::read_to_string(&path) {
             let m: HashMap<String, String> =
                 serde_json::from_str(&text).context("the local secrets file isn't JSON")?;
@@ -511,6 +517,28 @@ mod tests {
             .with_secrets_file(path)
             .unwrap();
         assert!(c.get_secret("halo-client-dtc-dev").await.unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_secrets_file_others_can_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hmcp-keys-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("secrets.json");
+        std::fs::write(&f, "{}").unwrap();
+        for mode in [0o644, 0o640, 0o604] {
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+            let r = LocalKeys::new(&"ab".repeat(32))
+                .unwrap()
+                .with_secrets_file(f.to_str().unwrap());
+            assert!(r.is_err(), "{mode:o} must be refused");
+        }
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(LocalKeys::new(&"ab".repeat(32))
+            .unwrap()
+            .with_secrets_file(f.to_str().unwrap())
+            .is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

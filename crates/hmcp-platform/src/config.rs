@@ -174,8 +174,10 @@ mod tests {
     fn local_keys_are_refused_in_prod() {
         // The refusal comes before the key is read, so nothing needs to be set for the test to prove it ran.
         std::env::set_var("HMCP_KEYS_PROVIDER", "local");
+        std::env::set_var("HMCP_LOCAL_SECRETS_FILE", "/nonexistent/secrets.json");
         let r = keys_from_env(&Env::Prod);
         std::env::remove_var("HMCP_KEYS_PROVIDER");
+        std::env::remove_var("HMCP_LOCAL_SECRETS_FILE");
         let e = r
             .err()
             .expect("local keys must be refused in prod")
